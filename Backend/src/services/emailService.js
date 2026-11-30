@@ -68,3 +68,69 @@ export const sendOtpEmail = async ({ to, otp, purpose = "Password Reset" }) => {
         throw err;
     }
 };
+
+export const sendLicenseBatchEmail = async ({
+    to,
+    schoolName,
+    contactPerson,
+    gradeLevel,
+    subjectName,
+    startYear,
+    endYear,
+    quantity,
+    csvContent,
+    filename,
+}) => {
+    const resend = getResendClient();
+
+    if (!resend) {
+        console.log("\n=======================================================");
+        console.log("🔑 [LICENSE EMAIL DEV MODE] No RESEND_API_KEY set.");
+        console.log(`📧 Target School Email: ${to} (${schoolName})`);
+        console.log(`📚 Scope: Grade ${gradeLevel} • ${subjectName} (${startYear}–${endYear})`);
+        console.log(`🎟️ Quantity: ${quantity} keys | Attachment: ${filename}`);
+        console.log("=======================================================\n");
+        return { success: true, devMode: true };
+    }
+
+    const fromAddress = process.env.EMAIL_FROM || "Kuta Learning <onboarding@resend.dev>";
+
+    const { data, error } = await resend.emails.send({
+        from: fromAddress,
+        to: [to],
+        subject: `Kuta Learning Activation Keys — ${schoolName} (Grade ${gradeLevel} ${subjectName})`,
+        html: `
+            <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 560px; margin: 0 auto; padding: 28px 24px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;">
+                <h2 style="color: #0f172a; margin: 0 0 8px 0;">Kuta Learning — Institutional Activation Keys</h2>
+                <p style="color: #475569; font-size: 14px; line-height: 1.6;">
+                    Hello ${contactPerson || schoolName},
+                </p>
+                <p style="color: #475569; font-size: 14px; line-height: 1.6;">
+                    Attached is your CSV batch of <strong>${quantity}</strong> student activation keys for:
+                </p>
+                <ul style="color: #334155; font-size: 14px; line-height: 1.8;">
+                    <li><strong>Institution:</strong> ${schoolName}</li>
+                    <li><strong>Grade Level:</strong> Grade ${gradeLevel}</li>
+                    <li><strong>Subject:</strong> ${subjectName}</li>
+                    <li><strong>Exam Years Covered:</strong> ${startYear} – ${endYear}</li>
+                </ul>
+                <p style="color: #64748b; font-size: 12px; margin-top: 20px;">
+                    Students can redeem their unique key in the Kuta Learning app to unlock access.
+                </p>
+            </div>
+        `,
+        attachments: [
+            {
+                filename,
+                content: Buffer.from(csvContent, "utf-8").toString("base64"),
+            },
+        ],
+    });
+
+    if (error) {
+        console.error("Resend license email error:", error);
+        throw new Error(error.message || "Failed to send license batch email via Resend");
+    }
+
+    return { success: true, data };
+};

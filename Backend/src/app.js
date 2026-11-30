@@ -13,7 +13,7 @@ app.use(compression());
 
 const allowedOrigins = process.env.CORS_ORIGINS
     ? process.env.CORS_ORIGINS.split(",").map((origin) => origin.trim())
-    : ["http://localhost:5173", "http://localhost:62428","http://localhost:5174","https://kuta-learning.vercel.app"];
+    : ["http://localhost:5173", "http://localhost:62428", "http://localhost:5174", "http://localhost:5175", "https://kuta-learning.vercel.app"];
 
 app.use(
     cors({
@@ -66,6 +66,8 @@ import nationalExamRoutes from "./modules/nationalExams/routes.js";
 import nationalExamImportRoutes from "./modules/nationalExams/importRoutes.js";
 import shortNotesRoutes from "./modules/shortNotes/routes.js";
 import bookmarkRoutes from "./modules/bookmarks/routes.js";
+import superAdminRoutes from "./modules/superAdmin/routes.js";
+import studentRedeemRoutes from "./modules/students/redeemRoutes.js";
 import { getAttempt } from "./modules/quizzes/controllers.js";
 import { authenticateToken } from "./middlewares/authenticateToken.js";
 
@@ -85,6 +87,8 @@ app.use("/api/national-exams", nationalExamImportRoutes);
 app.use("/api/v1/exams", nationalExamImportRoutes);
 app.use("/api/short-notes", shortNotesRoutes);
 app.use("/api/bookmarks", bookmarkRoutes);
+app.use("/api/super-admin", superAdminRoutes);
+app.use("/api/student", studentRedeemRoutes);
 app.get("/api/quiz-attempts/:id", authenticateToken, getAttempt);
 // ---------------------------------------------------------------------
 

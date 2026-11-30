@@ -11,6 +11,7 @@ generator client {
 enum Role {
   STUDENT
   CONTENT_MANAGER
+  SUPER_ADMIN
 }
 
 enum ContentType {
@@ -48,6 +49,9 @@ model User {
   examAttempts     NationalExamAttempt[]
   noteProgress     NoteProgress[]
   bookmarks        Bookmark[]
+  createdBatches   SchoolLicenseBatch[]  @relation("CreatedLicenseBatches")
+  redeemedKeys     ActivationKey[]       @relation("RedeemedActivationKeys")
+  examAccesses     StudentExamAccess[]
 }
 
 model StudentProfile {
@@ -317,6 +321,10 @@ model ExamSubject {
 
   exams         NationalExam[]
   chapters      NoteChapter[]
+  pricingRules  ExamPricingRule[]
+  licenseBatches SchoolLicenseBatch[]
+  studentAccesses StudentExamAccess[]
+  examTopics      ExamTopic[]
 }
 
 model NationalExam {
@@ -337,6 +345,7 @@ model NationalExam {
 
   questions       ExamQuestion[]
   attempts        NationalExamAttempt[]
+  pricingRules    ExamPricingRule[]
 
   @@unique([subjectId, year, gradeLevel])
 }
@@ -351,6 +360,8 @@ model ExamQuestion {
   explanation         String?
   explanationImageUrl String?
   order       Int
+  topicId     String?
+  topic       ExamTopic?           @relation(fields: [topicId], references: [id], onDelete: SetNull)
   createdAt   DateTime             @default(now())
   updatedAt   DateTime             @updatedAt
 
@@ -358,6 +369,7 @@ model ExamQuestion {
   answers     NationalExamAnswer[]
 
   @@unique([examId, order])
+  @@index([topicId])
 }
 
 model ExamQuestionOption {
@@ -491,4 +503,143 @@ model Bookmark {
 
   @@unique([studentId, type, itemId])
   @@index([studentId, type])
+}
+
+// ── Super Admin: Exam Monetization & B2B School Licensing ──
+
+enum ExamAccessType {
+  FREE
+  PAID
+}
+
+enum PricingScope {
+  GRADE
+  SUBJECT
+  EXAM
+}
+
+enum SchoolStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum InstitutionType {
+  SCHOOL
+  TUTORIAL_CENTER
+  NGO
+  OTHER
+}
+
+enum ActivationKeyStatus {
+  UNUSED
+  REDEEMED
+  REVOKED
+}
+
+model ExamPricingRule {
+  id              String         @id @default(uuid())
+  scopeLevel      PricingScope
+  gradeLevel      Int?
+  subjectId       String?
+  subject         ExamSubject?   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  examId          String?
+  exam            NationalExam?  @relation(fields: [examId], references: [id], onDelete: Cascade)
+  accessType      ExamAccessType @default(FREE)
+  monthlyPrice    Float?         // ETB (e.g. 99 ETB)
+  quarterlyPrice  Float?         // ETB (e.g. 249 ETB)
+  annualPrice     Float?         // ETB (e.g. 699 ETB)
+  perSubjectPrice Float?         // ETB (e.g. 50-100 ETB)
+  perExamPrice    Float?         // ETB (e.g. 50-100 ETB)
+  isActive        Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([scopeLevel, gradeLevel, subjectId, examId])
+}
+
+model School {
+  id              String               @id @default(uuid())
+  name            String
+  institutionType InstitutionType      @default(SCHOOL)
+  contactPerson   String
+  email           String               @unique
+  phone           String?
+  cityRegion      String?
+  status          SchoolStatus         @default(ACTIVE)
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  licenseBatches  SchoolLicenseBatch[]
+}
+
+model SchoolLicenseBatch {
+  id              String          @id @default(uuid())
+  schoolId        String
+  school          School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  gradeLevel      Int
+  subjectId       String
+  subject         ExamSubject     @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  startYear       Int
+  endYear         Int
+  quantity        Int
+  negotiatedPrice Float?
+  notes           String?
+  createdById     String?
+  createdBy       User?           @relation("CreatedLicenseBatches", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  keys            ActivationKey[]
+
+  @@index([schoolId, gradeLevel, subjectId])
+}
+
+model ActivationKey {
+  id               String              @id @default(uuid())
+  batchId          String
+  batch            SchoolLicenseBatch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  code             String              @unique
+  status           ActivationKeyStatus @default(UNUSED)
+  redeemedByUserId String?
+  redeemedByUser   User?               @relation("RedeemedActivationKeys", fields: [redeemedByUserId], references: [id], onDelete: SetNull)
+  redeemedAt       DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  studentAccess    StudentExamAccess?
+
+  @@index([batchId, status])
+}
+
+model StudentExamAccess {
+  id              String         @id @default(uuid())
+  studentId       String
+  student         User           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  gradeLevel      Int
+  subjectId       String
+  subject         ExamSubject    @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  startYear       Int
+  endYear         Int
+  source          String         @default("ACTIVATION_KEY")
+  activationKeyId String?        @unique
+  activationKey   ActivationKey? @relation(fields: [activationKeyId], references: [id], onDelete: SetNull)
+  expiresAt       DateTime?
+  createdAt       DateTime       @default(now())
+
+  @@index([studentId, gradeLevel, subjectId])
+}
+
+// ── Phase 2: Exam-to-Topic Alignment ──
+
+model ExamTopic {
+  id             String         @id @default(uuid())
+  name           String
+  normalizedName String
+  gradeLevel     Int
+  subjectId      String
+  subject        ExamSubject    @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  questions      ExamQuestion[]
+
+  @@unique([gradeLevel, subjectId, normalizedName])
+  @@index([gradeLevel, subjectId])
 }

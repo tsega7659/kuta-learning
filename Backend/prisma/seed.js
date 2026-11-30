@@ -32,7 +32,7 @@ async function main() {
 
     console.log('✔ Cleaned existing data');
 
-    // 1. CREATE CONTENT MANAGER (ADMIN)
+    // 1. CREATE CONTENT MANAGER (ADMIN) & SUPER ADMIN
     const adminHash = await bcrypt.hash('admin123', 10);
     await prisma.user.create({
         data: {
@@ -42,6 +42,16 @@ async function main() {
         },
     });
     console.log('✔ Admin created: admin@kuta.com / admin123');
+
+    const superAdminHash = await bcrypt.hash('superadmin123', 10);
+    await prisma.user.create({
+        data: {
+            email: 'superadmin@kuta.com',
+            passwordHash: superAdminHash,
+            role: 'SUPER_ADMIN',
+        },
+    });
+    console.log('✔ Super Admin created: superadmin@kuta.com / superadmin123');
 
     // 2. CREATE KIDS APP SAMPLE STUDENTS
     const studentHash = await bcrypt.hash('student123', 10);

@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --color-kuta-orange: #f26522;
+  --color-kuta-orange-hover: #d95314;
+  --color-kuta-orange-light: #fff3ec;
+  --color-kuta-navy: #0F4C81;
+  --color-kuta-navy-dark: #0B3A63;
+  --color-kuta-navy-light: #edf4fa;
+  --color-kuta-bg: #F8F9FB;
+  --color-kuta-text: #1a2736;
+}
+
+@layer base {
+  body {
+    background-color: #F8F9FB;
+    color: #1a2736;
+    margin: 0;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}
+
+@theme {
+  --color-kuta-orange: #f26522;
+  --color-kuta-orange-hover: #d95314;
+  --color-kuta-orange-light: #fff3ec;
+  --color-kuta-navy: #0F4C81;
+  --color-kuta-navy-dark: #0B3A63;
+  --color-kuta-navy-light: #edf4fa;
+  --color-kuta-bg: #F8F9FB;
+  --color-kuta-text: #1a2736;
+}
+
+@layer base {
+  body {
+    background-color: #F8F9FB;
+    color: #1a2736;
+    margin: 0;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}

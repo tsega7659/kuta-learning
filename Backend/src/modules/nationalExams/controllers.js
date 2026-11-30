@@ -34,6 +34,31 @@ const getAttemptTimeRemaining = (attempt, now = Date.now()) => {
     return timeRemainingSeconds - elapsedSeconds;
 };
 
+const studentHasExamAccess = async (studentId, exam) => {
+    if (!exam?.isPremium) return true;
+    if (!studentId) return false;
+
+    const studentProfile = await prisma.studentProfile.findUnique({
+        where: { userId: studentId },
+        select: { isPremium: true },
+    });
+    if (studentProfile?.isPremium) return true;
+
+    const now = new Date();
+    const scopedAccess = await prisma.studentExamAccess.findFirst({
+        where: {
+            studentId,
+            gradeLevel: exam.gradeLevel,
+            subjectId: exam.subjectId,
+            startYear: { lte: exam.year },
+            endYear: { gte: exam.year },
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        select: { id: true },
+    });
+    return Boolean(scopedAccess);
+};
+
 // ── GET /api/national-exams/subjects ──────────────────────────────────────────
 // Returns subjects with progress for the student's grade and stream
 export const getExamSubjects = async (req, res) => {
@@ -388,17 +413,12 @@ export const startExamAttempt = async (req, res) => {
             return res.status(404).json({ message: "National exam not found" });
         }
 
-        // Check Premium Access
-        if (exam.isPremium) {
-            const studentProfile = await prisma.studentProfile.findUnique({
-                where: { userId: studentId }
+        // Check Premium / Scoped Activation Key Access
+        if (!(await studentHasExamAccess(studentId, exam))) {
+            return res.status(403).json({
+                message: "This national exam requires Premium or an Activation Key.",
+                isPremiumRequired: true
             });
-            if (!studentProfile?.isPremium) {
-                return res.status(403).json({
-                    message: "This national exam is only available to Premium subscribers.",
-                    isPremiumRequired: true
-                });
-            }
         }
 
         // Check if there is an active attempt
@@ -500,16 +520,11 @@ export const retakeExamAttempt = async (req, res) => {
             return res.status(404).json({ message: "National exam not found" });
         }
 
-        if (exam.isPremium) {
-            const studentProfile = await prisma.studentProfile.findUnique({
-                where: { userId: studentId }
+        if (!(await studentHasExamAccess(studentId, exam))) {
+            return res.status(403).json({
+                message: "This national exam requires Premium or an Activation Key.",
+                isPremiumRequired: true
             });
-            if (!studentProfile?.isPremium) {
-                return res.status(403).json({
-                    message: "This national exam is only available to Premium subscribers.",
-                    isPremiumRequired: true
-                });
-            }
         }
 
         const [activeAttempt, previousAttempt] = await Promise.all([
