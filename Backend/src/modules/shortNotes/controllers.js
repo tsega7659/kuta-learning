@@ -406,7 +406,7 @@ export const createNoteChapter = async (req, res) => {
 
         const subject = await prisma.examSubject.findUnique({
             where: { id: subjectId },
-            select: { gradeLevels: true }
+            select: { gradeLevels: true, stream: true }
         });
         if (!subject) {
             return res.status(404).json({ message: "Subject not found." });
@@ -418,6 +418,10 @@ export const createNoteChapter = async (req, res) => {
         if (stream && !["NATURAL", "SOCIAL", "COMMON"].includes(stream)) {
             return res.status(400).json({ message: "Invalid academic stream." });
         }
+
+        const effectiveStream = subject.stream === "COMMON"
+            ? "COMMON"
+            : (stream || subject.stream || null);
 
         let noteOrder = order;
         if (noteOrder === undefined || noteOrder === null) {
@@ -432,7 +436,7 @@ export const createNoteChapter = async (req, res) => {
             data: {
                 subjectId,
                 gradeLevel: parsedGradeLevel,
-                stream: stream || null,
+                stream: effectiveStream,
                 title: title.trim(),
                 subtitle,
                 description,
@@ -505,6 +509,121 @@ export const createShortNote = async (req, res) => {
         res.status(201).json(note);
     } catch (err) {
         console.error("Error in createShortNote:", err);
+        res.status(500).json({ message: "Server error", detail: err.message });
+    }
+};
+
+export const updateNoteChapter = async (req, res) => {
+    const { chapterId } = req.params;
+    const { title, description, stream } = req.body;
+    const trimmedTitle = typeof title === "string" ? title.trim() : undefined;
+
+    if (title !== undefined && !trimmedTitle) {
+        return res.status(400).json({ message: "Chapter title cannot be empty." });
+    }
+    if (stream && !["NATURAL", "SOCIAL", "COMMON"].includes(stream)) {
+        return res.status(400).json({ message: "Invalid academic stream." });
+    }
+
+    try {
+        const existing = await prisma.noteChapter.findUnique({ where: { id: chapterId } });
+        if (!existing) {
+            return res.status(404).json({ message: "Chapter not found." });
+        }
+
+        const updated = await prisma.noteChapter.update({
+            where: { id: chapterId },
+            data: {
+                ...(trimmedTitle !== undefined && { title: trimmedTitle }),
+                ...(description !== undefined && { description: description?.trim() || null }),
+                ...(stream !== undefined && { stream: stream || null }),
+            },
+            include: {
+                notes: { orderBy: { order: "asc" } },
+            },
+        });
+        res.json(updated);
+    } catch (err) {
+        console.error("Error in updateNoteChapter:", err);
+        res.status(500).json({ message: "Server error", detail: err.message });
+    }
+};
+
+export const deleteNoteChapter = async (req, res) => {
+    const { chapterId } = req.params;
+    try {
+        const existing = await prisma.noteChapter.findUnique({ where: { id: chapterId } });
+        if (!existing) {
+            return res.status(404).json({ message: "Chapter not found." });
+        }
+        await prisma.noteChapter.delete({ where: { id: chapterId } });
+        res.json({ message: "Chapter deleted successfully." });
+    } catch (err) {
+        console.error("Error in deleteNoteChapter:", err);
+        res.status(500).json({ message: "Server error", detail: err.message });
+    }
+};
+
+export const updateShortNote = async (req, res) => {
+    const { noteId } = req.params;
+    const {
+        title,
+        subtitle,
+        description,
+        content,
+        pdfUrl,
+        fileSize,
+        learningObjectives,
+        isPremium,
+    } = req.body;
+
+    if (title !== undefined && !title?.trim()) {
+        return res.status(400).json({ message: "A short-note title is required." });
+    }
+
+    try {
+        const existing = await prisma.shortNote.findUnique({ where: { id: noteId } });
+        if (!existing) {
+            return res.status(404).json({ message: "Short note not found." });
+        }
+
+        const nextContent = content !== undefined ? (content?.trim() || null) : existing.content;
+        const nextPdfUrl = pdfUrl !== undefined ? (pdfUrl || null) : existing.pdfUrl;
+        if (!nextContent && !nextPdfUrl) {
+            return res.status(400).json({ message: "Add note text or upload a PDF." });
+        }
+
+        const updated = await prisma.shortNote.update({
+            where: { id: noteId },
+            data: {
+                ...(title !== undefined && { title: title.trim() }),
+                ...(subtitle !== undefined && { subtitle: subtitle?.trim() || null }),
+                ...(description !== undefined && { description: description?.trim() || null }),
+                ...(content !== undefined && { content: nextContent }),
+                ...(pdfUrl !== undefined && { pdfUrl: nextPdfUrl }),
+                ...(fileSize !== undefined && { fileSize: fileSize || null }),
+                ...(Array.isArray(learningObjectives) && { learningObjectives }),
+                ...(isPremium !== undefined && { isPremium: Boolean(isPremium) }),
+            },
+        });
+        res.json(updated);
+    } catch (err) {
+        console.error("Error in updateShortNote:", err);
+        res.status(500).json({ message: "Server error", detail: err.message });
+    }
+};
+
+export const deleteShortNote = async (req, res) => {
+    const { noteId } = req.params;
+    try {
+        const existing = await prisma.shortNote.findUnique({ where: { id: noteId } });
+        if (!existing) {
+            return res.status(404).json({ message: "Short note not found." });
+        }
+        await prisma.shortNote.delete({ where: { id: noteId } });
+        res.json({ message: "Short note deleted successfully." });
+    } catch (err) {
+        console.error("Error in deleteShortNote:", err);
         res.status(500).json({ message: "Server error", detail: err.message });
     }
 };

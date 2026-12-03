@@ -12,7 +12,7 @@ import RichNoteContent from '../../components/RichNoteContent';
 
 const PROGRAM_GRADES = [6, 8, 12];
 const HIGH_SCHOOL_GRADES = [9, 10, 11, 12];
-const STREAMS = ['NATURAL', 'SOCIAL'];
+const STREAMS = ['NATURAL', 'SOCIAL', 'COMMON'];
 
 const getErrorMessage = (error, fallback) =>
     error.response?.data?.message || fallback;
@@ -222,7 +222,7 @@ export default function AdminNotes() {
             <section className="space-y-4 rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <h2 className="font-extrabold text-[#0B3A63]">Filters</h2>
-                    {programGrade === 12 && <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-extrabold text-[#0F4C81]">High school curriculum</span>}
+                    {programGrade === 12 && <span className="rounded-full bg-[#edf4fa] px-3 py-1 text-xs font-extrabold text-[#0F4C81]">High school curriculum</span>}
                 </div>
                 <div className="flex flex-wrap gap-2" role="group" aria-label="Program grade">
                     {PROGRAM_GRADES.map((grade) => (
@@ -250,7 +250,7 @@ export default function AdminNotes() {
                         <label className="text-sm font-bold text-gray-600">
                             Stream
                             <select value={stream} onChange={changeStream} className="mt-1.5 w-full rounded-md border border-gray-200 bg-white px-3 py-2.5 text-gray-800">
-                                {STREAMS.map((item) => <option key={item} value={item}>{item} Science</option>)}
+                                {STREAMS.map((item) => <option key={item} value={item}>{item === 'COMMON' ? 'Common (Both Streams)' : `${item} Science`}</option>)}
                             </select>
                         </label>
                     )}
@@ -298,15 +298,15 @@ export default function AdminNotes() {
                                     <article key={note.id} className="flex min-h-48 flex-col rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
                                         <div className="flex items-start justify-between gap-2">
                                             <h3 className="font-bold text-gray-800">{note.title}</h3>
-                                            {note.isPremium && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-1 text-xs font-bold text-amber-800">Premium</span>}
+                                            {note.isPremium && <span className="shrink-0 rounded-full bg-orange-50 border border-orange-200 px-2 py-1 text-xs font-bold text-[#d95314]">Premium</span>}
                                         </div>
                                         {note.subtitle && <p className="mt-1 text-sm font-semibold text-gray-600">{note.subtitle}</p>}
                                         <p className="mt-3 line-clamp-3 flex-1 text-sm leading-6 text-gray-600">
                                             {note.content ? getNotePreview(note.content) || 'Text note' : note.description || (note.pdfUrl ? 'PDF document' : 'No preview available.')}
                                         </p>
                                         <div className="mt-4 flex flex-wrap gap-2 border-t border-gray-100 pt-3">
-                                            {note.content && <button type="button" onClick={() => setReadingNote(note)} className="inline-flex items-center gap-2 rounded-md px-2 py-2 text-sm font-bold text-[#0F4C81] hover:bg-blue-50"><EyeIcon className="h-4 w-4" />Read note</button>}
-                                            {note.pdfUrl && <button type="button" onClick={() => downloadNotePdf(note)} disabled={downloadingNoteId === note.id} className="inline-flex items-center gap-2 rounded-md px-2 py-2 text-sm font-bold text-[#0F4C81] hover:bg-blue-50 disabled:opacity-50"><ArrowDownTrayIcon className="h-4 w-4" />{downloadingNoteId === note.id ? 'Downloading...' : 'Download PDF'}</button>}
+                                            {note.content && <button type="button" onClick={() => setReadingNote(note)} className="inline-flex items-center gap-2 rounded-md px-2 py-2 text-sm font-bold text-[#0F4C81] hover:bg-[#edf4fa]"><EyeIcon className="h-4 w-4" />Read note</button>}
+                                            {note.pdfUrl && <button type="button" onClick={() => downloadNotePdf(note)} disabled={downloadingNoteId === note.id} className="inline-flex items-center gap-2 rounded-md px-2 py-2 text-sm font-bold text-[#0F4C81] hover:bg-[#edf4fa] disabled:opacity-50"><ArrowDownTrayIcon className="h-4 w-4" />{downloadingNoteId === note.id ? 'Downloading...' : 'Download PDF'}</button>}
                                             {!note.content && !note.pdfUrl && <DocumentTextIcon className="mt-2 h-4 w-4 text-gray-400" aria-label="Text unavailable" />}
                                         </div>
                                     </article>

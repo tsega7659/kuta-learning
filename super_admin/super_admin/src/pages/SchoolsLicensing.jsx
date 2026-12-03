@@ -399,7 +399,7 @@ export default function SchoolsLicensing() {
         <div
           className={`flex items-center justify-between gap-2 px-3 py-2 rounded-md border text-xs ${
             feedback.type === "success"
-              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              ? "bg-[#edf4fa] border-[#0F4C81]/25 text-[#0B3A63]"
               : "bg-rose-50 border-rose-200 text-rose-700"
           }`}
         >
@@ -480,7 +480,7 @@ export default function SchoolsLicensing() {
                       <td className="px-4 py-2.5 text-slate-600">{s.cityRegion || "—"}</td>
                       <td className="px-4 py-2.5"><StatusBadge status={s.status} /></td>
                       <td className="px-4 py-2.5 text-right tabular-nums font-medium">{s.totalSeatsPurchased}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700 font-medium">{s.redeemedKeys}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-[#0F4C81] font-semibold">{s.redeemedKeys}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{s.redemptionRate}%</td>
                       <td className="px-4 py-2.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
@@ -538,8 +538,8 @@ export default function SchoolsLicensing() {
                       <td className="px-4 py-2.5 text-slate-700">Grade {b.gradeLevel} · {b.subject.name}</td>
                       <td className="px-4 py-2.5 tabular-nums text-slate-600">{b.startYear}–{b.endYear}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums font-medium">{b.quantity}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700 font-medium">{b.stats.redeemed}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-sky-700 font-medium">{b.stats.unused}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-[#0F4C81] font-semibold">{b.stats.redeemed}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-[#d95314] font-semibold">{b.stats.unused}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-rose-600">{b.stats.revoked}</td>
                       <td className="px-4 py-2.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
@@ -661,7 +661,7 @@ export default function SchoolsLicensing() {
                             <button type="button" onClick={() => handleCopyCode(k.code)} title="Copy code" className="text-gray-400 hover:text-[#0F4C81] cursor-pointer">
                               <Copy className="w-3 h-3" />
                             </button>
-                            {copiedCode === k.code && <span className="text-[10px] text-emerald-600 font-sans">Copied</span>}
+                            {copiedCode === k.code && <span className="text-[10px] text-[#0F4C81] font-sans font-semibold">Copied</span>}
                           </div>
                         </td>
                         <td className="px-4 py-2.5 text-gray-800">{k.batch?.school?.name}</td>

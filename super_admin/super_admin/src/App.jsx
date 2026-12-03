@@ -5,6 +5,7 @@ import Overview from "./pages/Overview";
 import ExamPricing from "./pages/ExamPricing";
 import SchoolsLicensing from "./pages/SchoolsLicensing";
 import TopicAlignment from "./pages/TopicAlignment";
+import Encoders from "./pages/Encoders";
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -44,6 +45,7 @@ export default function App() {
       {activeTab === "pricing" && <ExamPricing />}
       {activeTab === "schools" && <SchoolsLicensing />}
       {activeTab === "alignment" && <TopicAlignment />}
+      {activeTab === "encoders" && <Encoders />}
     </Layout>
   );
 }

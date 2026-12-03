@@ -7,6 +7,7 @@ import {
   LogOut,
   ShieldCheck,
   KeyRound,
+  Users,
 } from "lucide-react";
 import ChangePasswordModal from "../pages/ChangePassword";
 
@@ -15,6 +16,7 @@ const NAV_ITEMS = [
   { id: "pricing", label: "Exam Business Logic", icon: BadgeDollarSign },
   { id: "schools", label: "Schools & Licensing", icon: Building2 },
   { id: "alignment", label: "Exam-to-Topic Alignment", icon: Tags },
+  { id: "encoders", label: "Data Encoders", icon: Users },
 ];
 
 export default function Layout({ activeTab, onTabChange, user, onLogout, children }) {

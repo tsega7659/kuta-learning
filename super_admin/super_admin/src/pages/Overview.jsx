@@ -140,10 +140,10 @@ export default function Overview() {
                   <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">
                     {row.totalExams}
                   </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700 font-medium">
+                  <td className="px-4 py-2.5 text-right tabular-nums text-[#0F4C81] font-semibold">
                     {row.freeExams}
                   </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-amber-700 font-medium">
+                  <td className="px-4 py-2.5 text-right tabular-nums text-[#d95314] font-semibold">
                     {row.paidExams}
                   </td>
                   <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
@@ -195,10 +195,10 @@ export default function Overview() {
                       {b.startYear}–{b.endYear}
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{b.quantity}</td>
-                    <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700 font-medium">
+                    <td className="px-4 py-2.5 text-right tabular-nums text-[#0F4C81] font-semibold">
                       {b.redeemed}
                     </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums text-sky-700 font-medium">
+                    <td className="px-4 py-2.5 text-right tabular-nums text-[#d95314] font-semibold">
                       {b.unused}
                     </td>
                   </tr>

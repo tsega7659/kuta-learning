@@ -75,20 +75,44 @@ export const importNationalExamCsv = async (req, res) => {
             });
         }
 
+        if (parsed.validationErrors.length > 0) {
+            return res.status(422).json({
+                success: false,
+                message: "CSV validation failed. Fix the errors below and re-upload — no questions were saved.",
+                totalRowsProcessed: parsed.totalRowsProcessed,
+                insertedQuestions: 0,
+                skippedDuplicates: 0,
+                validationErrors: parsed.validationErrors,
+                exams: [],
+                exam: null,
+            });
+        }
+
         const imported = await importNationalExamQuestions({
             ...parsed,
             title: typeof req.body.title === "string" ? req.body.title : "",
             durationMinutes: requestedDuration,
             stream,
         });
+
+        const hasValidationErrors = parsed.validationErrors.length > 0;
+        let message = "No questions were imported.";
+        if (hasValidationErrors) {
+            message = "CSV validation failed. Fix the errors below and re-upload — no questions were saved.";
+        } else if (imported.insertedQuestions > 0 && imported.skippedDuplicates > 0) {
+            message = `Imported ${imported.insertedQuestions} question(s) across ${imported.exams.length} exam(s). Skipped ${imported.skippedDuplicates} duplicate(s).`;
+        } else if (imported.insertedQuestions > 0) {
+            message = `Imported ${imported.insertedQuestions} question(s) across ${imported.exams.length} exam(s).`;
+        } else if (imported.skippedDuplicates > 0) {
+            message = `No new questions added — all ${imported.skippedDuplicates} question(s) already exist in the exam.`;
+        }
+
         const response = {
-            success: parsed.validationErrors.length === 0
-                && imported.insertedQuestions === parsed.totalRowsProcessed,
-            message: imported.insertedQuestions
-                ? `Imported ${imported.insertedQuestions} question(s) across ${imported.exams.length} exam(s).`
-                : "No questions were imported.",
+            success: !hasValidationErrors,
+            message,
             totalRowsProcessed: parsed.totalRowsProcessed,
             insertedQuestions: imported.insertedQuestions,
+            skippedDuplicates: imported.skippedDuplicates || 0,
             validationErrors: parsed.validationErrors,
             exams: imported.exams,
             exam: imported.exams[0] || null,
@@ -98,10 +122,11 @@ export const importNationalExamCsv = async (req, res) => {
             success: response.success,
             totalRowsProcessed: response.totalRowsProcessed,
             insertedQuestions: response.insertedQuestions,
+            skippedDuplicates: response.skippedDuplicates,
             exams: response.exams.map(({ year, title }) => ({ year, title })),
             validationErrorCount: response.validationErrors.length,
         });
-        return res.status(imported.insertedQuestions ? 200 : 422).json(response);
+        return res.status(hasValidationErrors ? 422 : 200).json(response);
     } catch (error) {
         console.error("[national-exam-import] Import failed", {
             path: req.originalUrl,

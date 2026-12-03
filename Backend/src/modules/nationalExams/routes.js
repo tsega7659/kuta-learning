@@ -24,6 +24,7 @@ import {
     addExamQuestion,
     updateExamQuestion,
     deleteExamQuestion,
+    reorderExamQuestions,
     uploadExamImage,
 } from "./controllers.js";
 import { authenticateToken } from "../../middlewares/authenticateToken.js";
@@ -70,6 +71,7 @@ router.get("/exams/:examId/questions", authenticateToken, requireRole(["CONTENT_
 router.post("/exams/:examId/questions", authenticateToken, requireRole(["CONTENT_MANAGER"]), upload.any(), addExamQuestion);
 router.put("/admin/questions/:questionId", authenticateToken, requireRole(["CONTENT_MANAGER"]), upload.any(), updateExamQuestion);
 router.delete("/admin/questions/:questionId", authenticateToken, requireRole(["CONTENT_MANAGER"]), deleteExamQuestion);
+router.patch("/admin/exams/:examId/questions/reorder", authenticateToken, requireRole(["CONTENT_MANAGER"]), reorderExamQuestions);
 router.post("/upload-image", authenticateToken, requireRole(["CONTENT_MANAGER"]), upload.single("file"), uploadExamImage);
 
 export default router;

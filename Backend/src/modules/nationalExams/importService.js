@@ -117,9 +117,14 @@ const groupRowsByExam = (parsedRows, validationErrors) => {
 };
 
 export const importNationalExamQuestions = async ({ parsedRows, validationErrors, title, durationMinutes, stream }) => {
+    // All-or-nothing: abort before touching the database if any row had validation errors
+    if (validationErrors.length > 0) {
+        return { exams: [], insertedQuestions: 0, skippedDuplicates: 0 };
+    }
+
     const groups = groupRowsByExam(parsedRows, validationErrors);
-    if (!groups?.length) {
-        return { exams: [], insertedQuestions: 0 };
+    if (validationErrors.length > 0 || !groups?.length) {
+        return { exams: [], insertedQuestions: 0, skippedDuplicates: 0 };
     }
 
     const metadata = groups[0].metadata;
@@ -133,7 +138,7 @@ export const importNationalExamQuestions = async ({ parsedRows, validationErrors
     });
 
     let matchingSubjects = candidates;
-    if (metadata.grade === 12 && stream) {
+    if (metadata.grade === 12 && candidates.length > 1 && stream) {
         const exactStreamMatches = candidates.filter((candidate) => candidate.stream === stream);
         const commonMatches = candidates.filter((candidate) => !candidate.stream || candidate.stream === "COMMON");
         matchingSubjects = exactStreamMatches.length ? exactStreamMatches : commonMatches;
@@ -147,11 +152,14 @@ export const importNationalExamQuestions = async ({ parsedRows, validationErrors
             row,
             errors: [{ field: "subject", message }],
         })));
-        return { exams: [], insertedQuestions: 0 };
+        return { exams: [], insertedQuestions: 0, skippedDuplicates: 0 };
     }
 
     const subject = matchingSubjects[0];
     const requestedTitle = title?.trim();
+
+    let insertedQuestions = 0;
+    let skippedDuplicates = 0;
 
     const exams = await prisma.$transaction(async (tx) => {
         const savedExams = [];
@@ -181,13 +189,23 @@ export const importNationalExamQuestions = async ({ parsedRows, validationErrors
                 select: { id: true, title: true, year: true, gradeLevel: true, stream: true, subjectId: true },
             });
 
-            const lastQuestion = await tx.examQuestion.aggregate({
+            const existingQuestions = await tx.examQuestion.findMany({
                 where: { examId: savedExam.id },
-                _max: { order: true },
+                select: { text: true, order: true },
             });
-            let nextOrder = (lastQuestion._max.order || 0) + 1;
+            const seenTexts = new Set(
+                existingQuestions.map((q) => q.text.trim().toLowerCase())
+            );
+            let nextOrder = existingQuestions.reduce((max, q) => Math.max(max, q.order || 0), 0) + 1;
 
             for (const { data } of rows) {
+                const normalizedText = data.question_text.trim().toLowerCase();
+                if (seenTexts.has(normalizedText)) {
+                    skippedDuplicates += 1;
+                    continue;
+                }
+                seenTexts.add(normalizedText);
+
                 await tx.examQuestion.create({
                     data: {
                         examId: savedExam.id,
@@ -205,6 +223,7 @@ export const importNationalExamQuestions = async ({ parsedRows, validationErrors
                         },
                     },
                 });
+                insertedQuestions += 1;
             }
 
             savedExams.push(savedExam);
@@ -215,6 +234,7 @@ export const importNationalExamQuestions = async ({ parsedRows, validationErrors
 
     return {
         exams,
-        insertedQuestions: groups.reduce((count, group) => count + group.rows.length, 0),
+        insertedQuestions,
+        skippedDuplicates,
     };
 };

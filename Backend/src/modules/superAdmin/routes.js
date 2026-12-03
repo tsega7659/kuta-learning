@@ -17,6 +17,10 @@ import {
     exportBatchCsv,
     emailBatchCsv,
     changeSuperAdminPassword,
+    getDataEncoders,
+    registerDataEncoder,
+    resetEncoderPassword,
+    deleteDataEncoder,
 } from "./controllers.js";
 import {
     getAlignmentExams,
@@ -36,6 +40,12 @@ router.use(requireRole(["SUPER_ADMIN"]));
 
 router.post("/change-password", changeSuperAdminPassword);
 router.get("/analytics", getAnalyticsOverview);
+
+// Data Encoders (CONTENT_MANAGER accounts)
+router.get("/encoders", getDataEncoders);
+router.post("/encoders", registerDataEncoder);
+router.patch("/encoders/:id/reset-password", resetEncoderPassword);
+router.delete("/encoders/:id", deleteDataEncoder);
 
 router.get("/pricing", getPricingRules);
 router.post("/pricing", upsertPricingRule);

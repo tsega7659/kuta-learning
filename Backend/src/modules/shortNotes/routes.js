@@ -6,7 +6,11 @@ import {
     updateChapterReadProgress,
     downloadChapterPdf,
     createNoteChapter,
-    createShortNote
+    createShortNote,
+    updateNoteChapter,
+    deleteNoteChapter,
+    updateShortNote,
+    deleteShortNote
 } from "./controllers.js";
 import { authenticateToken } from "../../middlewares/authenticateToken.js";
 import { requireRole } from "../../middlewares/requireRole.js";
@@ -22,6 +26,10 @@ router.get("/chapters/:chapterId/download", authenticateToken, downloadChapterPd
 
 // Content Manager CRUD
 router.post("/chapters", authenticateToken, requireRole(["CONTENT_MANAGER"]), createNoteChapter);
+router.put("/chapters/:chapterId", authenticateToken, requireRole(["CONTENT_MANAGER"]), updateNoteChapter);
+router.delete("/chapters/:chapterId", authenticateToken, requireRole(["CONTENT_MANAGER"]), deleteNoteChapter);
 router.post("/chapters/:chapterId/notes", authenticateToken, requireRole(["CONTENT_MANAGER"]), createShortNote);
+router.put("/notes/:noteId", authenticateToken, requireRole(["CONTENT_MANAGER"]), updateShortNote);
+router.delete("/notes/:noteId", authenticateToken, requireRole(["CONTENT_MANAGER"]), deleteShortNote);
 
 export default router;

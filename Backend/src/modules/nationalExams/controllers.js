@@ -974,6 +974,7 @@ export const getExamAttemptResult = async (req, res) => {
                 text: q.text,
                 resourceUrl: q.resourceUrl,
                 explanation: q.explanation,
+                explanationImageUrl: q.explanationImageUrl,
                 options: q.options.map(opt => ({
                     id: opt.id,
                     text: opt.text,
@@ -1036,7 +1037,7 @@ export const getAdminSubjects = async (req, res) => {
         }
         const subjects = await prisma.examSubject.findMany({
             where: whereClause,
-            orderBy: { order: "asc" },
+            orderBy: [{ order: "asc" }, { name: "asc" }],
             include: {
                 exams: {
                     select: {
@@ -1061,6 +1062,11 @@ export const getAdminSubjects = async (req, res) => {
 
 export const createExamSubject = async (req, res) => {
     const { name, code, gradeLevels, stream, description, subcategories, icon, color, order } = req.body;
+    const trimmedName = typeof name === "string" ? name.trim() : "";
+    if (!trimmedName) {
+        return res.status(400).json({ message: "Subject name is required" });
+    }
+
     const parsedGradeLevels = Array.isArray(gradeLevels)
         ? gradeLevels.map(g => parseInt(g, 10))
         : [];
@@ -1068,13 +1074,34 @@ export const createExamSubject = async (req, res) => {
         return res.status(400).json({ message: "At least one valid grade level is required" });
     }
 
+    const normalizedStream = stream ? String(stream).trim().toUpperCase() : null;
+
     try {
+        const existingCandidates = await prisma.examSubject.findMany({
+            where: {
+                gradeLevels: { hasSome: parsedGradeLevels },
+                name: { equals: trimmedName, mode: "insensitive" },
+            },
+            select: { id: true, name: true, stream: true },
+        });
+        const duplicate = existingCandidates.find((c) => (
+            !parsedGradeLevels.includes(12)
+            || c.stream === "COMMON"
+            || normalizedStream === "COMMON"
+            || (c.stream || null) === normalizedStream
+        ));
+        if (duplicate) {
+            return res.status(409).json({
+                message: `Subject "${duplicate.name}" already exists for this grade${normalizedStream ? ` (${normalizedStream})` : ""}.`,
+            });
+        }
+
         const subject = await prisma.examSubject.create({
             data: {
-                name,
+                name: trimmedName,
                 code: code || null,
                 gradeLevels: parsedGradeLevels,
-                stream: stream || null,
+                stream: normalizedStream,
                 description: description || null,
                 subcategories: subcategories || null,
                 icon: icon || null,
@@ -1092,14 +1119,52 @@ export const createExamSubject = async (req, res) => {
 export const updateExamSubject = async (req, res) => {
     const { id } = req.params;
     const { name, code, gradeLevels, stream, description, subcategories, icon, color, order } = req.body;
+    const trimmedName = typeof name === "string" ? name.trim() : undefined;
+    if (name !== undefined && !trimmedName) {
+        return res.status(400).json({ message: "Subject name cannot be empty" });
+    }
+
     try {
+        const existing = await prisma.examSubject.findUnique({ where: { id } });
+        if (!existing) {
+            return res.status(404).json({ message: "Subject not found" });
+        }
+
+        const nextGradeLevels = Array.isArray(gradeLevels)
+            ? gradeLevels.map(g => parseInt(g, 10))
+            : existing.gradeLevels;
+        const nextStream = stream !== undefined
+            ? (stream ? String(stream).trim().toUpperCase() : null)
+            : existing.stream;
+        const nextName = trimmedName ?? existing.name;
+
+        const conflicts = await prisma.examSubject.findMany({
+            where: {
+                id: { not: id },
+                gradeLevels: { hasSome: nextGradeLevels },
+                name: { equals: nextName, mode: "insensitive" },
+            },
+            select: { id: true, name: true, stream: true },
+        });
+        const duplicate = conflicts.find((c) => (
+            !nextGradeLevels.includes(12)
+            || c.stream === "COMMON"
+            || nextStream === "COMMON"
+            || (c.stream || null) === (nextStream || null)
+        ));
+        if (duplicate) {
+            return res.status(409).json({
+                message: `Subject "${duplicate.name}" already exists for this grade${nextStream ? ` (${nextStream})` : ""}.`,
+            });
+        }
+
         const subject = await prisma.examSubject.update({
             where: { id },
             data: {
-                ...(name && { name }),
+                ...(trimmedName !== undefined && { name: trimmedName }),
                 ...(code !== undefined && { code }),
-                ...(Array.isArray(gradeLevels) && { gradeLevels: gradeLevels.map(g => parseInt(g, 10)) }),
-                ...(stream !== undefined && { stream: stream || null }),
+                ...(Array.isArray(gradeLevels) && { gradeLevels: nextGradeLevels }),
+                ...(stream !== undefined && { stream: nextStream }),
                 ...(description !== undefined && { description }),
                 ...(subcategories !== undefined && { subcategories }),
                 ...(icon !== undefined && { icon }),
@@ -1430,5 +1495,43 @@ export const deleteExamQuestion = async (req, res) => {
     } catch (err) {
         console.error("Error in deleteExamQuestion:", err);
         res.status(500).json({ message: "Server error", detail: err.message });
+    }
+};
+
+export const reorderExamQuestions = async (req, res) => {
+    const { examId } = req.params;
+    const { questionIds } = req.body;
+    if (!Array.isArray(questionIds) || questionIds.length === 0) {
+        return res.status(400).json({ message: "questionIds array is required" });
+    }
+
+    try {
+        const existing = await prisma.examQuestion.findMany({
+            where: { examId },
+            select: { id: true },
+        });
+        const existingSet = new Set(existing.map((q) => q.id));
+        if (questionIds.some((id) => !existingSet.has(id))) {
+            return res.status(400).json({ message: "Invalid questionIds for this exam" });
+        }
+
+        await prisma.$transaction(
+            questionIds.map((id, index) =>
+                prisma.examQuestion.update({
+                    where: { id },
+                    data: { order: index + 1 },
+                })
+            )
+        );
+
+        const updated = await prisma.examQuestion.findMany({
+            where: { examId },
+            orderBy: { order: "asc" },
+            include: { options: { orderBy: { order: "asc" } } },
+        });
+        res.json(updated);
+    } catch (err) {
+        console.error("Error in reorderExamQuestions:", err);
+        res.status(500).json({ message: "Server error reordering questions" });
     }
 };

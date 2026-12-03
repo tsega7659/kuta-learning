@@ -69,7 +69,7 @@ export default function ChangePasswordModal({ onClose }) {
             <div
               className={`flex items-center gap-2 px-3 py-2 rounded-md border text-xs ${
                 feedback.type === "success"
-                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  ? "bg-[#edf4fa] border-[#0F4C81]/25 text-[#0B3A63]"
                   : "bg-rose-50 border-rose-200 text-rose-700"
               }`}
             >

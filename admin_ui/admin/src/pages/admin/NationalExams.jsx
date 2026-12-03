@@ -5,7 +5,8 @@ import {
     CheckCircleIcon, ClockIcon, BookOpenIcon, ArrowLeftIcon,
     AcademicCapIcon, ClipboardDocumentCheckIcon, DocumentTextIcon,
     SparklesIcon, CheckIcon, XMarkIcon, EyeIcon,
-    ChevronRightIcon, PhotoIcon, InformationCircleIcon
+    ChevronRightIcon, PhotoIcon, InformationCircleIcon,
+    ArrowUpIcon, ArrowDownIcon, ArrowDownTrayIcon
 } from '@heroicons/react/24/outline';
 
 const GRADE_CONFIG = {
@@ -13,51 +14,64 @@ const GRADE_CONFIG = {
         title: 'Grade 6 Regional Examination',
         subtitle: 'Primary Leaving Certificate (Amharic & English)',
         badge: 'አማርኛ & English',
-        badgeColor: 'bg-amber-100 text-amber-800 border-amber-200',
+        badgeColor: 'bg-orange-50 text-[#d95314] border-orange-200',
         languageHint: 'Grade 6 exams support both Amharic (አማርኛ) and English. Questions and options can be typed directly in Amharic script.',
         presets: [
-            { name: 'ሒሳብ (Mathematics)', code: 'MATH-06', icon: '🧮', color: '#0F4C81' },
-            { name: 'አካባቢ ሳይንስ (Environmental Science)', code: 'ENV-06', icon: '🌱', color: '#059669' },
-            { name: 'ኅብረተሰብ ሳይንስ (Social Studies)', code: 'SOC-06', icon: '🌍', color: '#D97706' },
-            { name: 'ዜግነት (Citizenship)', code: 'CIT-06', icon: '⚖️', color: '#7C3AED' },
-            { name: 'እንግሊዝኛ (English)', code: 'ENG-06', icon: '📖', color: '#2563EB' },
-            { name: 'አማርኛ ቋንቋ (Amharic Language)', code: 'AMH-06', icon: '✍️', color: '#DC2626' },
+            { name: 'Mathematics' },
+            { name: 'Environmental Science' },
+            { name: 'Social Studies' },
+            { name: 'Civics & Ethical Education' },
+            { name: 'English' },
+            { name: 'Amharic' },
         ]
     },
     8: {
         title: 'Grade 8 Ministry Examination',
         subtitle: 'Middle School Leaving Certificate (English)',
         badge: 'English',
-        badgeColor: 'bg-blue-100 text-blue-800 border-blue-200',
+        badgeColor: 'bg-[#edf4fa] text-[#0F4C81] border-[#0F4C81]/25',
         languageHint: 'Grade 8 national exams are prepared in English as the primary medium of instruction.',
         presets: [
-            { name: 'Mathematics', code: 'MATH-08', icon: '📐', color: '#0F4C81' },
-            { name: 'General Science', code: 'SCI-08', icon: '🔬', color: '#059669' },
-            { name: 'Social Studies', code: 'SOC-08', icon: '🏛️', color: '#D97706' },
-            { name: 'Citizenship', code: 'CIT-08', icon: '⚖️', color: '#7C3AED' },
-            { name: 'English Language', code: 'ENG-08', icon: '📚', color: '#2563EB' },
-            { name: 'Career & Technical Education', code: 'CTE-08', icon: '⚙️', color: '#4B5563' },
+            { name: 'Mathematics' },
+            { name: 'General Science' },
+            { name: 'Social Studies' },
+            { name: 'Civics & Ethical Education' },
+            { name: 'English' },
+            { name: 'Career & Technical Education' },
         ]
     },
     12: {
         title: 'Grade 12 University Entrance (EUEE)',
         subtitle: 'Ethiopian University Entrance Examination (Natural & Social Streams)',
         badge: 'Natural & Social Streams (English)',
-        badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        badgeColor: 'bg-[#0B3A63]/10 text-[#0B3A63] border-[#0B3A63]/25',
         languageHint: 'Grade 12 national exams are administered in English, structured by Natural and Social Science streams.',
         presets: [
-            { name: 'Mathematics (Natural)', code: 'MATH-NAT-12', stream: 'NATURAL', icon: '🔢', color: '#0F4C81' },
-            { name: 'Physics', code: 'PHYS-12', stream: 'NATURAL', icon: '⚛️', color: '#2563EB' },
-            { name: 'Chemistry', code: 'CHEM-12', stream: 'NATURAL', icon: '🧪', color: '#059669' },
-            { name: 'Biology', code: 'BIO-12', stream: 'NATURAL', icon: '🧬', color: '#10B981' },
-            { name: 'Mathematics (Social)', code: 'MATH-SOC-12', stream: 'SOCIAL', icon: '📊', color: '#D97706' },
-            { name: 'History', code: 'HIST-12', stream: 'SOCIAL', icon: '📜', color: '#92400E' },
-            { name: 'Geography', code: 'GEOG-12', stream: 'SOCIAL', icon: '🗺️', color: '#047857' },
-            { name: 'Economics', code: 'ECON-12', stream: 'SOCIAL', icon: '📈', color: '#B45309' },
-            { name: 'English Language', code: 'ENG-12', stream: 'COMMON', icon: '📖', color: '#4338CA' },
-            { name: 'Scholastic Aptitude', code: 'APT-12', stream: 'COMMON', icon: '💡', color: '#7C3AED' },
+            { name: 'Mathematics (Natural)', stream: 'NATURAL' },
+            { name: 'Physics', stream: 'NATURAL' },
+            { name: 'Chemistry', stream: 'NATURAL' },
+            { name: 'Biology', stream: 'NATURAL' },
+            { name: 'Mathematics (Social)', stream: 'SOCIAL' },
+            { name: 'History', stream: 'SOCIAL' },
+            { name: 'Geography', stream: 'SOCIAL' },
+            { name: 'Economics', stream: 'SOCIAL' },
+            { name: 'English', stream: 'COMMON' },
+            { name: 'Civics & Ethical Education', stream: 'COMMON' },
+            { name: 'Scholastic Aptitude', stream: 'COMMON' },
         ]
     }
+};
+
+const filterAndSortSubjects = (subjects, gradeLevel, stream) => {
+    const grade = Number(gradeLevel);
+    return subjects
+        .filter((subject) => {
+            if (!subject.gradeLevels?.includes(grade)) return false;
+            if (grade !== 12 || !stream || stream === 'ALL') return true;
+            if (stream === 'COMMON') return subject.stream === 'COMMON' || !subject.stream;
+            return !subject.stream || subject.stream === 'COMMON' || subject.stream === stream;
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
 };
 
 const DEFAULT_OPTIONS = [
@@ -104,13 +118,10 @@ export default function AdminNationalExams() {
     // Form states for Subject
     const [subjectForm, setSubjectForm] = useState({
         name: '',
-        code: '',
         gradeLevels: [6],
         stream: '',
-        description: '',
-        icon: '📚',
-        color: '#0F4C81'
     });
+    const [subjectModalError, setSubjectModalError] = useState('');
 
     // Form states for Exam
     const [examForm, setExamForm] = useState({
@@ -141,6 +152,7 @@ export default function AdminNationalExams() {
     });
 
     const [submitting, setSubmitting] = useState(false);
+    const [subjectNotice, setSubjectNotice] = useState('');
 
     // Fetch subjects and exams on grade change
     useEffect(() => {
@@ -214,9 +226,21 @@ export default function AdminNationalExams() {
                 validationErrorCount: data.validationErrors?.length || 0,
             });
             setImportResult(data);
-            if (data.exams?.some((exam) => exam.gradeLevel === selectedGrade)
-                || data.exam?.gradeLevel === selectedGrade) {
-                await fetchData();
+            const importedExams = data.exams || (data.exam ? [data.exam] : []);
+            const firstExam = importedExams[0];
+            if (firstExam && [6, 8, 12].includes(firstExam.gradeLevel)) {
+                if (firstExam.gradeLevel !== selectedGrade) {
+                    setSelectedGrade(firstExam.gradeLevel);
+                }
+                if (firstExam.gradeLevel === 12 && firstExam.stream) {
+                    if (firstExam.gradeLevel !== selectedGrade || firstExam.stream !== 'COMMON') {
+                        setStreamFilter(firstExam.stream);
+                    }
+                }
+                setSubjectFilter('ALL');
+                if (firstExam.gradeLevel === selectedGrade) {
+                    await fetchData();
+                }
             }
         } catch (requestError) {
             const response = requestError.response?.data;
@@ -270,42 +294,38 @@ export default function AdminNationalExams() {
     }, [exams, selectedGrade, streamFilter, subjectFilter]);
 
     const examSubjectOptions = useMemo(() => {
-        const gradeLevel = Number(examForm.gradeLevel);
-        return subjects.filter(subject => {
-            if (!subject.gradeLevels?.includes(gradeLevel)) return false;
-            if (gradeLevel !== 12 || !examForm.stream) return true;
-
-            return !subject.stream
-                || subject.stream === 'COMMON'
-                || subject.stream === examForm.stream;
-        });
+        return filterAndSortSubjects(subjects, examForm.gradeLevel, examForm.stream);
     }, [subjects, examForm.gradeLevel, examForm.stream]);
 
     const creationSubjectOptions = useMemo(() => {
         const stream = selectedGrade === 12
             ? (streamFilter === 'ALL' ? 'NATURAL' : streamFilter)
             : '';
-        return subjects.filter(subject => (
-            subject.gradeLevels?.includes(selectedGrade)
-            && (selectedGrade !== 12 || !subject.stream || subject.stream === 'COMMON' || subject.stream === stream)
-        ));
+        return filterAndSortSubjects(subjects, selectedGrade, stream);
     }, [subjects, selectedGrade, streamFilter]);
 
     // ── Open Modals ──
     const handleOpenCreateSubject = () => {
         setEditingSubject(null);
+        setSubjectModalError('');
         setSubjectForm({
             name: '',
-            code: '',
             gradeLevels: [selectedGrade],
             stream: selectedGrade === 12
                 ? (streamFilter === 'ALL' ? 'NATURAL' : streamFilter)
                 : '',
-            description: '',
-            icon: '📚',
-            color: '#0F4C81'
         });
         setShowSubjectModal(true);
+    };
+
+    const handleOpenEditSubject = (subject) => {
+        setEditingSubject(subject);
+        setSubjectModalError('');
+        setSubjectForm({
+            name: subject.name || '',
+            gradeLevels: subject.gradeLevels?.length ? subject.gradeLevels : [selectedGrade],
+            stream: selectedGrade === 12 ? (subject.stream || 'COMMON') : '',
+        });
     };
 
     const handleOpenCreateExam = () => {
@@ -335,15 +355,15 @@ export default function AdminNationalExams() {
 
         setSavingQuickSubject(true);
         try {
+            const targetGrade = Number(examForm.gradeLevel);
             const response = await api.post('/national-exams/subjects', {
                 name,
-                gradeLevels: [Number(examForm.gradeLevel)],
-                stream: Number(examForm.gradeLevel) === 12 ? examForm.stream : '',
-                icon: '📚',
-                color: '#0F4C81'
+                gradeLevels: targetGrade === 12 ? [9, 10, 11, 12] : [targetGrade],
+                stream: targetGrade === 12 ? examForm.stream : null,
+                color: '#0F4C81',
             });
             const createdSubject = response.data;
-            setSubjects(prev => [...prev, createdSubject]);
+            await fetchData();
             setExamForm(prev => ({ ...prev, subjectId: createdSubject.id }));
             setQuickSubjectName('');
             setShowQuickSubjectForm(false);
@@ -419,26 +439,71 @@ export default function AdminNationalExams() {
         setShowQuestionModal(true);
     };
 
-    // ── Save Subject ──
+    // ── Save & Delete Subject ──
     const handleSaveSubject = async (e) => {
         e.preventDefault();
+        const trimmedName = subjectForm.name.trim();
+        if (!trimmedName) {
+            setSubjectModalError('Subject name is required.');
+            return;
+        }
         setSubmitting(true);
+        setSubjectModalError('');
         try {
+            const defaultGrades = Number(selectedGrade) === 12 ? [9, 10, 11, 12] : [Number(selectedGrade)];
+            const mergedGrades = editingSubject?.gradeLevels?.length
+                ? Array.from(new Set([...editingSubject.gradeLevels, ...defaultGrades])).sort((a, b) => a - b)
+                : defaultGrades;
             const subjectPayload = {
-                ...subjectForm,
-                gradeLevels: [Number(selectedGrade)]
+                name: trimmedName,
+                gradeLevels: mergedGrades,
+                stream: Number(selectedGrade) === 12 ? (subjectForm.stream || 'COMMON') : null,
+                color: '#0F4C81',
+                icon: null,
             };
             if (editingSubject) {
                 await api.put(`/national-exams/admin/subjects/${editingSubject.id}`, subjectPayload);
+                setSubjectNotice(`Subject "${trimmedName}" updated.`);
+                setEditingSubject(null);
             } else {
                 await api.post('/national-exams/subjects', subjectPayload);
+                setSubjectNotice(`Subject "${trimmedName}" created for Grade ${selectedGrade}${subjectPayload.stream ? ` (${subjectPayload.stream})` : ''}.`);
             }
-            setShowSubjectModal(false);
+            setSubjectForm({
+                name: '',
+                gradeLevels: [selectedGrade],
+                stream: selectedGrade === 12 ? (streamFilter === 'ALL' ? 'NATURAL' : streamFilter) : '',
+            });
             await fetchData();
         } catch (err) {
-            alert('Error saving subject: ' + (err.response?.data?.message || err.message));
+            setSubjectModalError(err.response?.data?.message || err.message || 'Error saving subject');
         } finally {
             setSubmitting(false);
+        }
+    };
+
+    const handleDeleteSubject = async (subject) => {
+        const examCount = subject.exams?.length || 0;
+        const msg = examCount > 0
+            ? `Delete "${subject.name}"? This will also delete its ${examCount} exam(s) and all their questions.`
+            : `Delete subject "${subject.name}"?`;
+        if (!window.confirm(msg)) return;
+        setSubjectModalError('');
+        try {
+            await api.delete(`/national-exams/admin/subjects/${subject.id}`);
+            if (editingSubject?.id === subject.id) {
+                setEditingSubject(null);
+                setSubjectForm({
+                    name: '',
+                    gradeLevels: [selectedGrade],
+                    stream: selectedGrade === 12 ? (streamFilter === 'ALL' ? 'NATURAL' : streamFilter) : '',
+                });
+            }
+            if (subjectFilter === subject.id) setSubjectFilter('ALL');
+            setSubjectNotice(`Subject "${subject.name}" deleted.`);
+            await fetchData();
+        } catch (err) {
+            setSubjectModalError(err.response?.data?.message || err.message || 'Error deleting subject');
         }
     };
 
@@ -482,7 +547,7 @@ export default function AdminNationalExams() {
         }
         const hasCorrect = questionForm.options.some(o => o.isCorrect && (o.text.trim().length > 0 || o.imageUrl || o.imageFile));
         if (!hasCorrect) {
-            alert('Please select one of the valid options as the correct answer (green checkmark/radio).');
+            alert('Please select one of the valid options as the correct answer (checkmark/radio).');
             return;
         }
 
@@ -585,14 +650,51 @@ export default function AdminNationalExams() {
         }
     };
 
+    const handleMoveQuestion = async (index, direction) => {
+        if (!previewExam) return;
+        const targetIndex = index + direction;
+        if (targetIndex < 0 || targetIndex >= previewQuestions.length) return;
+
+        const nextQuestions = [...previewQuestions];
+        const [moved] = nextQuestions.splice(index, 1);
+        nextQuestions.splice(targetIndex, 0, moved);
+        setPreviewQuestions(nextQuestions);
+
+        try {
+            const { data } = await api.patch(`/national-exams/admin/exams/${previewExam.id}/questions/reorder`, {
+                questionIds: nextQuestions.map((q) => q.id),
+            });
+            setPreviewQuestions(data);
+        } catch (err) {
+            alert('Error reordering questions: ' + (err.response?.data?.message || err.message));
+            fetchPreviewQuestions(previewExam.id);
+        }
+    };
+
+    const handleDownloadCsvTemplate = () => {
+        const sampleSubject = creationSubjectOptions[0]?.name || (selectedGrade === 12 ? 'Physics' : 'Mathematics');
+        const safeSubjectCell = sampleSubject.includes(',') ? `"${sampleSubject}"` : sampleSubject;
+        const headers = 'year,subject,grade,question_text,option_a,option_b,option_c,option_d,correct_answer,explanation,image_url';
+        const sampleRow = `2020,${safeSubjectCell},${selectedGrade},"Sample question text (replace this row)",Choice A,Choice B,Choice C,Choice D,A,Optional step-by-step explanation,`;
+        const csvContent = `\uFEFF${headers}\n${sampleRow}\n`;
+
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', `kuta-exam-template-grade-${selectedGrade}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
+    };
+
     const handleApplyPreset = (preset) => {
+        setSubjectModalError('');
         setSubjectForm(prev => ({
             ...prev,
             name: preset.name,
-            code: preset.code,
-            stream: preset.stream || '',
-            icon: preset.icon,
-            color: preset.color
+            stream: selectedGrade === 12 ? (preset.stream || prev.stream || 'COMMON') : '',
         }));
     };
 
@@ -712,7 +814,15 @@ export default function AdminNationalExams() {
                         </select>
                     </label>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={handleOpenCreateSubject}
+                        className="px-4 py-2.5 bg-white border border-[#0B3A63] text-[#0B3A63] font-black text-xs rounded-xl flex items-center justify-center gap-2 transition hover:bg-[#edf4fa]"
+                    >
+                        <BookOpenIcon className="w-4 h-4" />
+                        Create Subject
+                    </button>
                     <button
                         type="button"
                         onClick={() => {
@@ -720,14 +830,14 @@ export default function AdminNationalExams() {
                             setImportResult(null);
                             setShowImportModal(true);
                         }}
-                        className="px-4 py-2.5 bg-white border border-[#0F4C81] text-[#0F4C81] font-black text-xs rounded-xl flex items-center justify-center gap-2 transition hover:bg-blue-50"
+                        className="px-4 py-2.5 bg-white border border-[#0F4C81] text-[#0F4C81] font-black text-xs rounded-xl flex items-center justify-center gap-2 transition hover:bg-[#edf4fa]"
                     >
                         <DocumentTextIcon className="w-4 h-4" />
                         Import CSV
                     </button>
                     <button
                         onClick={handleOpenCreateExam}
-                        className="px-5 py-2.5 bg-[#F26522] hover:bg-orange-600 text-white font-black text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-md shadow-orange-500/20"
+                        className="px-5 py-2.5 bg-[#F26522] hover:bg-[#d95314] text-white font-black text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-md shadow-orange-500/20"
                     >
                         <PlusCircleIcon className="w-4 h-4" />
                         Create National Exam
@@ -735,8 +845,24 @@ export default function AdminNationalExams() {
                 </div>
             </div>
 
+            {subjectNotice && (
+                <div className="bg-[#edf4fa] border border-[#0F4C81]/25 text-[#0B3A63] px-4 py-3 rounded-xl flex items-center justify-between gap-3 text-xs font-bold">
+                    <div className="flex items-center gap-2">
+                        <CheckCircleIcon className="w-4 h-4 text-[#0F4C81] shrink-0" />
+                        <span>{subjectNotice}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setSubjectNotice('')}
+                        className="text-[#0F4C81] hover:text-[#0B3A63] p-0.5"
+                    >
+                        <XMarkIcon className="w-4 h-4" />
+                    </button>
+                </div>
+            )}
+
             {/* ── Language Guidelines Banner ── */}
-            <div className="bg-gradient-to-r from-blue-50/80 via-indigo-50/60 to-orange-50/60 p-4 rounded-2xl border border-blue-100 flex items-start gap-3">
+            <div className="bg-gradient-to-r from-[#edf4fa] to-orange-50/70 p-4 rounded-2xl border border-[#0F4C81]/15 flex items-start gap-3">
                 <InformationCircleIcon className="w-5 h-5 text-[#0F4C81] shrink-0 mt-0.5" />
                 <div className="text-xs font-bold text-gray-700 leading-relaxed">
                     <span className="font-extrabold text-[#0B3A63]">Language & Instructions: </span>
@@ -784,10 +910,7 @@ export default function AdminNationalExams() {
                                 {/* Card Header: Subject & Year */}
                                 <div className="flex items-center justify-between gap-2 mb-3">
                                     <div className="flex items-center gap-2">
-                                        <span
-                                            className="text-xs font-black px-2 py-0.5 rounded-md text-white"
-                                            style={{ backgroundColor: exam.subject?.color || '#0F4C81' }}
-                                        >
+                                        <span className="text-xs font-black px-2 py-0.5 rounded-md bg-[#0F4C81] text-white">
                                             {exam.subject?.name}
                                         </span>
                                     </div>
@@ -803,7 +926,7 @@ export default function AdminNationalExams() {
 
                                 {/* Badges / Stats */}
                                 <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-gray-500 mb-2">
-                                    <span className="bg-blue-50 text-blue-700 font-extrabold px-2 py-0.5 rounded flex items-center gap-1">
+                                    <span className="bg-[#edf4fa] text-[#0F4C81] font-extrabold px-2 py-0.5 rounded flex items-center gap-1">
                                         <DocumentTextIcon className="w-3.5 h-3.5" />
                                         {exam._count?.questions || 0} Questions
                                     </span>
@@ -812,7 +935,7 @@ export default function AdminNationalExams() {
                                         {exam.durationMinutes} min
                                     </span>
                                     {exam.stream && (
-                                        <span className="bg-purple-50 text-purple-700 px-2 py-0.5 rounded font-black">
+                                        <span className="bg-orange-50 text-[#d95314] border border-orange-200 px-2 py-0.5 rounded font-black">
                                             {exam.stream}
                                         </span>
                                     )}
@@ -846,7 +969,7 @@ export default function AdminNationalExams() {
                                 <div className="flex items-center gap-1">
                                     <button
                                         onClick={() => handleOpenEditExam(exam)}
-                                        className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-white rounded-lg transition"
+                                        className="p-1.5 text-gray-400 hover:text-[#0F4C81] hover:bg-white rounded-lg transition"
                                         title="Edit Exam Info"
                                     >
                                         <PencilSquareIcon className="w-4 h-4" />
@@ -945,8 +1068,26 @@ export default function AdminNationalExams() {
 
                                             <div className="flex items-center gap-1">
                                                 <button
+                                                    type="button"
+                                                    disabled={idx === 0}
+                                                    onClick={() => handleMoveQuestion(idx, -1)}
+                                                    className="p-1.5 text-gray-400 hover:text-[#0F4C81] hover:bg-white rounded-lg transition disabled:opacity-30"
+                                                    title="Move Question Up"
+                                                >
+                                                    <ArrowUpIcon className="w-4 h-4" />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={idx === previewQuestions.length - 1}
+                                                    onClick={() => handleMoveQuestion(idx, 1)}
+                                                    className="p-1.5 text-gray-400 hover:text-[#0F4C81] hover:bg-white rounded-lg transition disabled:opacity-30"
+                                                    title="Move Question Down"
+                                                >
+                                                    <ArrowDownIcon className="w-4 h-4" />
+                                                </button>
+                                                <button
                                                     onClick={() => handleOpenEditQuestion(q, previewExam)}
-                                                    className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-white rounded-lg transition"
+                                                    className="p-1.5 text-gray-400 hover:text-[#0F4C81] hover:bg-white rounded-lg transition"
                                                     title="Edit Question"
                                                 >
                                                     <PencilSquareIcon className="w-4 h-4" />
@@ -987,12 +1128,12 @@ export default function AdminNationalExams() {
                                                         key={opt.id || optIdx}
                                                         className={`flex items-center gap-2 p-2 rounded-lg border text-xs font-bold ${
                                                             opt.isCorrect
-                                                                ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-extrabold'
+                                                                ? 'bg-[#edf4fa] border-[#0F4C81] text-[#0B3A63] font-extrabold'
                                                                 : 'bg-white border-gray-200 text-gray-700'
                                                         }`}
                                                     >
                                                         <span className={`w-5 h-5 rounded flex items-center justify-center font-black text-[10px] shrink-0 ${
-                                                            opt.isCorrect ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-500'
+                                                            opt.isCorrect ? 'bg-[#0F4C81] text-white' : 'bg-gray-100 text-gray-500'
                                                         }`}>
                                                             {letter}
                                                         </span>
@@ -1007,7 +1148,7 @@ export default function AdminNationalExams() {
                                                             <span className="truncate">{opt.text}</span>
                                                         </div>
                                                         {opt.isCorrect && (
-                                                            <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0 stroke-[3]" />
+                                                            <CheckIcon className="w-4 h-4 text-[#0F4C81] shrink-0 stroke-[3]" />
                                                         )}
                                                     </div>
                                                 );
@@ -1018,8 +1159,8 @@ export default function AdminNationalExams() {
                                         {(q.explanation || q.explanationImageUrl) && (
                                             <div className="pl-9 pt-1 space-y-2">
                                                 {q.explanation && (
-                                                    <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 p-2.5 rounded-lg font-medium">
-                                                        <span className="font-bold mr-1">💡 Solution:</span>
+                                                    <p className="text-[11px] text-[#1a2736] bg-orange-50 border border-orange-200 p-2.5 rounded-lg font-medium">
+                                                        <span className="font-bold text-[#d95314] mr-1">💡 Solution:</span>
                                                         {q.explanation}
                                                     </p>
                                                 )}
@@ -1027,7 +1168,7 @@ export default function AdminNationalExams() {
                                                     <img
                                                         src={q.explanationImageUrl}
                                                         alt="Solution Diagram"
-                                                        className="max-h-40 rounded-lg border border-amber-200 bg-white p-1.5 object-contain"
+                                                        className="max-h-40 rounded-lg border border-orange-200 bg-white p-1.5 object-contain"
                                                     />
                                                 )}
                                             </div>
@@ -1054,125 +1195,178 @@ export default function AdminNationalExams() {
             )}
 
             {/* ══════════════════════════════════════════════════════════════════
-                MODAL: CREATE / EDIT SUBJECT
+                MODAL: CREATE / MANAGE SUBJECTS
                ══════════════════════════════════════════════════════════════════ */}
             {showSubjectModal && (
                 <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-                        <div className="flex items-center justify-between border-b pb-3">
-                            <h2 className="text-lg font-black text-[#0B3A63]">
-                                {editingSubject ? 'Edit Subject' : `Add Subject (Grade ${selectedGrade})`}
-                            </h2>
+                    <div className="bg-white rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+                        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 shrink-0">
+                            <div>
+                                <h2 className="text-lg font-black text-[#0B3A63]">
+                                    {editingSubject ? 'Edit Subject' : `Manage Subjects (Grade ${selectedGrade})`}
+                                </h2>
+                                <p className="text-[11px] font-bold text-gray-400">
+                                    Create, rename, or remove subjects used in Filter Subject, Exams, and CSV Import
+                                </p>
+                            </div>
                             <button onClick={() => setShowSubjectModal(false)} className="p-1 text-gray-400 hover:text-gray-600">
                                 <XMarkIcon className="w-5 h-5" />
                             </button>
                         </div>
 
-                        {/* Quick Presets for Current Grade */}
-                        {!editingSubject && (
-                            <div>
-                                <p className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-2">
-                                    Quick Presets for Grade {selectedGrade}:
-                                </p>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {config.presets.map(p => (
-                                        <button
-                                            key={p.name}
-                                            type="button"
-                                            onClick={() => handleApplyPreset(p)}
-                                            className="px-2.5 py-1 bg-gray-100 hover:bg-blue-50 hover:text-blue-700 text-gray-700 text-xs font-bold rounded-lg border border-gray-200 transition"
-                                        >
-                                            {p.icon} {p.name}
-                                        </button>
-                                    ))}
+                        <div className="p-6 overflow-y-auto space-y-5 flex-1">
+                            {subjectModalError && (
+                                <div role="alert" className="rounded-xl border border-orange-300 bg-orange-50 px-3 py-2 text-xs font-bold text-[#d95314]">
+                                    {subjectModalError}
                                 </div>
-                            </div>
-                        )}
+                            )}
 
-                        <form onSubmit={handleSaveSubject} className="space-y-4">
-                            <div>
-                                <label className="block text-xs font-extrabold text-gray-700 mb-1">Subject Name</label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={subjectForm.name}
-                                    onChange={(e) => setSubjectForm({ ...subjectForm, name: e.target.value })}
-                                    placeholder={selectedGrade === 6 ? 'e.g. ሒሳብ (Mathematics)' : 'e.g. General Science'}
-                                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-sm font-bold focus:border-[#0F4C81] focus:outline-none"
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
+                            {/* Quick Presets filtered by current grade & stream */}
+                            {!editingSubject && (
                                 <div>
-                                    <label className="block text-xs font-extrabold text-gray-700 mb-1">Subject Code</label>
-                                    <input
-                                        type="text"
-                                        value={subjectForm.code}
-                                        onChange={(e) => setSubjectForm({ ...subjectForm, code: e.target.value })}
-                                        placeholder="e.g. MATH-06"
-                                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-sm font-bold focus:border-[#0F4C81] focus:outline-none"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-extrabold text-gray-700 mb-1">Icon Emoji</label>
-                                    <input
-                                        type="text"
-                                        value={subjectForm.icon}
-                                        onChange={(e) => setSubjectForm({ ...subjectForm, icon: e.target.value })}
-                                        placeholder="🧮"
-                                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-sm font-bold focus:border-[#0F4C81] focus:outline-none"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-xs font-extrabold text-gray-700 mb-1">Theme Color</label>
-                                    <div className="flex items-center gap-2">
-                                        <input
-                                            type="color"
-                                            value={subjectForm.color}
-                                            onChange={(e) => setSubjectForm({ ...subjectForm, color: e.target.value })}
-                                            className="w-10 h-10 rounded-lg cursor-pointer border border-gray-200"
-                                        />
-                                        <span className="text-xs font-mono font-bold text-gray-600">{subjectForm.color}</span>
+                                    <p className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-2">
+                                        Quick Presets for Grade {selectedGrade}{selectedGrade === 12 ? ` (${subjectForm.stream || 'NATURAL'})` : ''}:
+                                    </p>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {config.presets
+                                            .filter((p) => selectedGrade !== 12 || !subjectForm.stream || p.stream === subjectForm.stream)
+                                            .map((p) => {
+                                                const alreadyExists = creationSubjectOptions.some(
+                                                    (s) => s.name.trim().toLowerCase() === p.name.trim().toLowerCase()
+                                                );
+                                                return (
+                                                    <button
+                                                        key={p.name}
+                                                        type="button"
+                                                        disabled={alreadyExists}
+                                                        onClick={() => handleApplyPreset(p)}
+                                                        className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition ${
+                                                            alreadyExists
+                                                                ? 'bg-[#edf4fa] border-[#0F4C81]/20 text-[#0F4C81]/60 cursor-not-allowed'
+                                                                : 'bg-gray-100 hover:bg-[#edf4fa] hover:text-[#0F4C81] text-gray-700 border-gray-200'
+                                                        }`}
+                                                    >
+                                                        {p.name}{alreadyExists ? ' (Added)' : ''}
+                                                    </button>
+                                                );
+                                            })}
                                     </div>
                                 </div>
+                            )}
 
-                                {selectedGrade === 12 && (
+                            <form onSubmit={handleSaveSubject} className="space-y-3">
+                                <div className={`grid gap-3 ${selectedGrade === 12 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
                                     <div>
-                                        <label className="block text-xs font-extrabold text-gray-700 mb-1">Stream (Grade 12)</label>
-                                        <select
-                                            value={subjectForm.stream}
-                                            onChange={(e) => setSubjectForm({ ...subjectForm, stream: e.target.value })}
-                                            className="w-full px-3 py-2.5 rounded-xl border border-gray-300 text-sm font-bold focus:border-[#0F4C81] focus:outline-none"
+                                        <label className="block text-xs font-extrabold text-gray-700 mb-1">Subject Name</label>
+                                        <input
+                                            type="text"
+                                            required
+                                            value={subjectForm.name}
+                                            onChange={(e) => setSubjectForm({ ...subjectForm, name: e.target.value })}
+                                            placeholder={selectedGrade === 6 ? 'e.g. Mathematics' : 'e.g. General Science'}
+                                            className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-sm font-bold focus:border-[#0F4C81] focus:outline-none"
+                                        />
+                                    </div>
+
+                                    {selectedGrade === 12 && (
+                                        <div>
+                                            <label className="block text-xs font-extrabold text-gray-700 mb-1">Stream (Grade 12)</label>
+                                            <select
+                                                value={subjectForm.stream || 'NATURAL'}
+                                                onChange={(e) => setSubjectForm({ ...subjectForm, stream: e.target.value })}
+                                                className="w-full px-3 py-2.5 rounded-xl border border-gray-300 text-sm font-bold focus:border-[#0F4C81] focus:outline-none bg-white"
+                                            >
+                                                <option value="NATURAL">Natural Science</option>
+                                                <option value="SOCIAL">Social Science</option>
+                                                <option value="COMMON">Common (Both Streams)</option>
+                                            </select>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="flex items-center justify-end gap-2 pt-1">
+                                    {editingSubject && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setEditingSubject(null);
+                                                setSubjectModalError('');
+                                                setSubjectForm({
+                                                    name: '',
+                                                    gradeLevels: [selectedGrade],
+                                                    stream: selectedGrade === 12 ? (streamFilter === 'ALL' ? 'NATURAL' : streamFilter) : '',
+                                                });
+                                            }}
+                                            className="px-4 py-2 text-xs font-bold text-gray-500 hover:bg-gray-100 rounded-xl"
                                         >
-                                            <option value="">None (General)</option>
-                                            <option value="NATURAL">Natural Science</option>
-                                            <option value="SOCIAL">Social Science</option>
-                                            <option value="COMMON">Common</option>
-                                        </select>
+                                            Cancel Edit
+                                        </button>
+                                    )}
+                                    <button
+                                        type="submit"
+                                        disabled={submitting}
+                                        className="px-5 py-2 bg-[#0F4C81] text-white font-extrabold text-xs rounded-xl hover:bg-[#0B3A63] transition disabled:opacity-50"
+                                    >
+                                        {submitting ? 'Saving...' : editingSubject ? 'Update Subject' : 'Save Subject'}
+                                    </button>
+                                </div>
+                            </form>
+
+                            {/* Existing Subjects List (exact match with dropdowns) */}
+                            <div className="border-t border-gray-200 pt-4">
+                                <p className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-2">
+                                    Existing Subjects ({creationSubjectOptions.length})
+                                </p>
+                                {creationSubjectOptions.length === 0 ? (
+                                    <p className="text-xs font-semibold text-gray-400 py-3 text-center bg-gray-50 rounded-xl border border-dashed border-gray-200">
+                                        No subjects configured for this grade{selectedGrade === 12 ? ' and stream' : ''} yet.
+                                    </p>
+                                ) : (
+                                    <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
+                                        {creationSubjectOptions.map((sub) => (
+                                            <div key={sub.id} className="flex items-center justify-between px-3.5 py-2.5 bg-white hover:bg-gray-50 text-xs">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <span className="font-extrabold text-[#0B3A63] truncate">{sub.name}</span>
+                                                    {selectedGrade === 12 && sub.stream && (
+                                                        <span className="px-2 py-0.5 rounded bg-orange-50 text-[#d95314] border border-orange-200 text-[10px] font-black shrink-0">
+                                                            {sub.stream}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center gap-1 shrink-0">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleOpenEditSubject(sub)}
+                                                        title="Rename or update stream"
+                                                        className="p-1.5 text-gray-400 hover:text-[#0F4C81] hover:bg-[#edf4fa] rounded-lg transition"
+                                                    >
+                                                        <PencilSquareIcon className="w-4 h-4" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDeleteSubject(sub)}
+                                                        title="Delete subject"
+                                                        className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition"
+                                                    >
+                                                        <TrashIcon className="w-4 h-4" />
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))}
                                     </div>
                                 )}
                             </div>
+                        </div>
 
-                            <div className="flex items-center justify-end gap-2 pt-3 border-t">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowSubjectModal(false)}
-                                    className="px-4 py-2 text-xs font-bold text-gray-500 hover:bg-gray-100 rounded-xl"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={submitting}
-                                    className="px-5 py-2 bg-[#0F4C81] text-white font-extrabold text-xs rounded-xl hover:bg-[#0B3A63] transition disabled:opacity-50"
-                                >
-                                    {submitting ? 'Saving...' : editingSubject ? 'Update Subject' : 'Save Subject'}
-                                </button>
-                            </div>
-                        </form>
+                        <div className="px-6 py-3 bg-gray-50 border-t border-gray-200 flex justify-end shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setShowSubjectModal(false)}
+                                className="px-4 py-1.5 bg-gray-200 hover:bg-gray-300 text-gray-700 font-extrabold text-xs rounded-xl transition"
+                            >
+                                Done
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}
@@ -1196,11 +1390,11 @@ export default function AdminNationalExams() {
                             <div>
                                 <span className="block text-xs font-extrabold text-gray-700 mb-1">Exam for</span>
                                 <div className="flex items-center gap-2">
-                                    <span className="px-3 py-1.5 rounded-lg bg-blue-50 text-[#0F4C81] text-xs font-black">
+                                    <span className="px-3 py-1.5 rounded-lg bg-[#edf4fa] text-[#0F4C81] text-xs font-black">
                                         Grade {examForm.gradeLevel}
                                     </span>
                                     {Number(examForm.gradeLevel) === 12 && (
-                                        <span className="px-3 py-1.5 rounded-lg bg-purple-50 text-purple-700 text-xs font-black">
+                                        <span className="px-3 py-1.5 rounded-lg bg-orange-50 text-[#d95314] border border-orange-200 text-xs font-black">
                                             {examForm.stream || 'COMMON'} Stream
                                         </span>
                                     )}
@@ -1452,7 +1646,7 @@ export default function AdminNationalExams() {
                                                 key={idx}
                                                 className={`flex items-center gap-3 p-3 rounded-xl border transition ${
                                                     opt.isCorrect
-                                                        ? 'bg-emerald-50/60 border-emerald-300 shadow-xs'
+                                                        ? 'bg-[#edf4fa] border-[#0F4C81] shadow-xs'
                                                         : 'bg-gray-50/50 border-gray-200'
                                                 }`}
                                             >
@@ -1468,7 +1662,7 @@ export default function AdminNationalExams() {
                                                     }}
                                                     className={`w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs shrink-0 transition ${
                                                         opt.isCorrect
-                                                            ? 'bg-emerald-600 text-white shadow-xs'
+                                                            ? 'bg-[#0F4C81] text-white shadow-xs'
                                                             : 'bg-gray-200 text-gray-600 hover:bg-gray-300'
                                                     }`}
                                                 >
@@ -1533,7 +1727,7 @@ export default function AdminNationalExams() {
                                                 </div>
 
                                                 {opt.isCorrect && (
-                                                    <span className="text-[10px] font-black uppercase text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
+                                                    <span className="text-[10px] font-black uppercase text-[#0B3A63] bg-[#0F4C81]/10 px-2 py-0.5 rounded">
                                                         Correct Answer
                                                     </span>
                                                 )}
@@ -1676,7 +1870,7 @@ export default function AdminNationalExams() {
                                         setImportResult(null);
                                         setImportError('');
                                     }}
-                                    className="mt-2 block w-full rounded-xl border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:font-bold file:text-blue-700"
+                                    className="mt-2 block w-full rounded-xl border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 file:mr-3 file:rounded-lg file:border-0 file:bg-[#edf4fa] file:px-3 file:py-2 file:font-bold file:text-[#0F4C81]"
                                 />
                                 <span className="mt-1 block font-medium text-gray-400">CSV files up to 10 MB.</span>
                             </label>
@@ -1707,17 +1901,27 @@ export default function AdminNationalExams() {
                                 </label>
                             </div>
 
-                            <div className="rounded-xl border border-blue-100 bg-blue-50 p-3">
-                                <p className="mb-2 text-xs font-extrabold text-[#0B3A63]">CSV header and example row</p>
+                            <div className="rounded-xl border border-[#0F4C81]/20 bg-[#edf4fa] p-3">
+                                <div className="mb-2 flex items-center justify-between gap-2">
+                                    <p className="text-xs font-extrabold text-[#0B3A63]">CSV header and example row</p>
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadCsvTemplate}
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#0F4C81]/30 px-2.5 py-1 text-[11px] font-extrabold text-[#0F4C81] hover:bg-[#0F4C81] hover:text-white transition"
+                                    >
+                                        <ArrowDownTrayIcon className="h-3.5 w-3.5" />
+                                        Download CSV Template
+                                    </button>
+                                </div>
                                 <pre className="overflow-x-auto whitespace-pre-wrap break-words text-[11px] leading-5 text-gray-700">{`year,subject,grade,question_text,option_a,option_b,option_c,option_d,correct_answer,explanation,image_url
 2020,History,12,What happened at Adwa in 1896?,Ethiopian victory,League founded,War ended,Canal opened,A,Ethiopia defeated the Italian invasion at Adwa.,`}</pre>
                                 <p className="mt-2 text-[11px] font-medium text-gray-500">
-                                    Every row must use the same subject and grade. Rows with different years create separate exam cards. Subject must match a subject configured for that grade.
+                                    Every row must use the same subject and grade (different years split automatically). In Excel, always save as <strong>CSV UTF-8</strong> so Amharic text stays intact.
                                 </p>
                             </div>
 
                             {importError && (
-                                <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">
+                                <div role="alert" className="rounded-xl border border-orange-300 bg-orange-50 px-3 py-2 text-sm font-semibold text-[#d95314]">
                                     {importError}
                                 </div>
                             )}
@@ -1727,20 +1931,21 @@ export default function AdminNationalExams() {
                                     role={importResult.success ? 'status' : 'alert'}
                                     className={`space-y-2 rounded-xl border p-3 ${
                                         importResult.success
-                                            ? 'border-green-200 bg-green-50 text-green-800'
-                                            : 'border-amber-200 bg-amber-50 text-amber-900'
+                                            ? 'border-[#0F4C81]/30 bg-[#edf4fa] text-[#0B3A63]'
+                                            : 'border-orange-300 bg-orange-50 text-[#9a3412]'
                                     }`}
                                 >
                                     <p className="text-sm font-extrabold">
                                         {importResult.message || 'Import processed.'}
                                     </p>
                                     <p className="text-xs font-semibold">
-                                        Processed {importResult.totalRowsProcessed} row(s); inserted {importResult.insertedQuestions} question(s).
+                                        Processed {importResult.totalRowsProcessed} row(s); inserted {importResult.insertedQuestions} question(s)
+                                        {importResult.skippedDuplicates > 0 ? `; skipped ${importResult.skippedDuplicates} duplicate(s)` : ''}.
                                     </p>
                                     {(importResult.exams?.length > 0 || importResult.exam) && (
                                         <ul className="list-disc pl-5 text-xs">
                                             {(importResult.exams || [importResult.exam]).map((exam) => (
-                                                <li key={exam.id}>{exam.year}: {exam.title}</li>
+                                                <li key={exam.id}>{exam.year}: {exam.title}{exam.stream ? ` (${exam.stream})` : ''}</li>
                                             ))}
                                         </ul>
                                     )}

@@ -963,3 +963,113 @@ export const changeSuperAdminPassword = async (req, res) => {
         res.status(500).json({ message: "Failed to update password" });
     }
 };
+
+// ── 14. DATA ENCODER (CONTENT_MANAGER) MANAGEMENT ─────────────────────────────
+export const getDataEncoders = async (req, res) => {
+    try {
+        const encoders = await prisma.user.findMany({
+            where: { role: "CONTENT_MANAGER" },
+            orderBy: { createdAt: "desc" },
+            select: {
+                id: true,
+                email: true,
+                role: true,
+                createdAt: true,
+                updatedAt: true,
+            },
+        });
+        res.json({ encoders });
+    } catch (err) {
+        console.error("Get data encoders error:", err);
+        res.status(500).json({ message: "Failed to load data encoders" });
+    }
+};
+
+export const registerDataEncoder = async (req, res) => {
+    try {
+        const rawEmail = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+        const password = typeof req.body.password === "string" ? req.body.password : "";
+
+        if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+            return res.status(400).json({ message: "A valid email address is required" });
+        }
+        if (password.length < 8) {
+            return res.status(400).json({ message: "Password must be at least 8 characters" });
+        }
+
+        const existing = await prisma.user.findUnique({ where: { email: rawEmail } });
+        if (existing) {
+            return res.status(409).json({ message: `An account with email "${rawEmail}" already exists` });
+        }
+
+        const passwordHash = await bcrypt.hash(password, 10);
+        const encoder = await prisma.user.create({
+            data: {
+                email: rawEmail,
+                passwordHash,
+                role: "CONTENT_MANAGER",
+            },
+            select: {
+                id: true,
+                email: true,
+                role: true,
+                createdAt: true,
+                updatedAt: true,
+            },
+        });
+
+        res.status(201).json({
+            message: `Data encoder account created for ${encoder.email}`,
+            encoder,
+        });
+    } catch (err) {
+        console.error("Register data encoder error:", err);
+        res.status(500).json({ message: "Failed to register data encoder" });
+    }
+};
+
+export const resetEncoderPassword = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const newPassword = typeof req.body.newPassword === "string" ? req.body.newPassword : "";
+        if (newPassword.length < 8) {
+            return res.status(400).json({ message: "New password must be at least 8 characters" });
+        }
+
+        const target = await prisma.user.findUnique({ where: { id } });
+        if (!target || target.role !== "CONTENT_MANAGER") {
+            return res.status(404).json({ message: "Data encoder account not found" });
+        }
+
+        const passwordHash = await bcrypt.hash(newPassword, 10);
+        await prisma.user.update({
+            where: { id },
+            data: { passwordHash },
+        });
+
+        res.json({ message: `Password reset for ${target.email}` });
+    } catch (err) {
+        console.error("Reset encoder password error:", err);
+        res.status(500).json({ message: "Failed to reset encoder password" });
+    }
+};
+
+export const deleteDataEncoder = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (id === req.user.id) {
+            return res.status(400).json({ message: "Cannot delete your own account" });
+        }
+
+        const target = await prisma.user.findUnique({ where: { id } });
+        if (!target || target.role !== "CONTENT_MANAGER") {
+            return res.status(404).json({ message: "Data encoder account not found" });
+        }
+
+        await prisma.user.delete({ where: { id } });
+        res.json({ message: `Removed data encoder account ${target.email}` });
+    } catch (err) {
+        console.error("Delete data encoder error:", err);
+        res.status(500).json({ message: "Failed to delete data encoder" });
+    }
+};
