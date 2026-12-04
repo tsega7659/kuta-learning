@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-    ArrowPathIcon,
+    ArrowDownIcon,
     ArrowDownTrayIcon,
+    ArrowPathIcon,
+    ArrowUpIcon,
     BookOpenIcon,
     DocumentTextIcon,
+    EyeIcon,
     PencilSquareIcon,
     PhotoIcon,
     PlusIcon,
@@ -12,6 +15,12 @@ import {
 } from '@heroicons/react/24/outline';
 import api from '../../services/api';
 import { UPLOAD_LIMITS_MB, validateFileByKind } from '../../constants/uploadLimits';
+import RichNoteContent from '../../components/RichNoteContent';
+import {
+    makeBlock,
+    parseContentToBlocks,
+    serializeBlocksToContent,
+} from '../../utils/noteBlocks';
 
 const PROGRAM_GRADES = [6, 8, 12];
 const HIGH_SCHOOL_GRADES = [9, 10, 11, 12];
@@ -51,12 +60,12 @@ export default function AdminShortNotes() {
     const [noteTitle, setNoteTitle] = useState('');
     const [noteSubtitle, setNoteSubtitle] = useState('');
     const [noteDescription, setNoteDescription] = useState('');
-    const [noteContent, setNoteContent] = useState('');
+    const [contentBlocks, setContentBlocks] = useState([makeBlock('paragraph')]);
+    const [previewNoteText, setPreviewNoteText] = useState(false);
     const [objectivesText, setObjectivesText] = useState('');
     const pdfInputRef = useRef(null);
     const imageInputRef = useRef(null);
-    const noteContentRef = useRef(null);
-    const imageCursorRef = useRef({ start: 0, end: 0 });
+    const imageInsertTargetRef = useRef({ mode: 'append', index: null });
     const [pdfFile, setPdfFile] = useState(null);
     const [existingPdfUrl, setExistingPdfUrl] = useState('');
     const [existingFileSize, setExistingFileSize] = useState('');
@@ -68,6 +77,7 @@ export default function AdminShortNotes() {
     const [noteModalOpen, setNoteModalOpen] = useState(false);
     const [editingNote, setEditingNote] = useState(null);
     const [noteMode, setNoteMode] = useState('text');
+    const [modalError, setModalError] = useState('');
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
 
@@ -204,11 +214,42 @@ export default function AdminShortNotes() {
         setSuccess('');
     };
 
-    const selectImageInsertionPoint = () => {
-        const textarea = noteContentRef.current;
-        imageCursorRef.current = textarea
-            ? { start: textarea.selectionStart, end: textarea.selectionEnd }
-            : { start: noteContent.length, end: noteContent.length };
+    const insertTextBlock = (type, afterIndex = null) => {
+        const nextBlock = makeBlock(type);
+        setContentBlocks((prev) => {
+            if (afterIndex === null || afterIndex < 0 || afterIndex >= prev.length) {
+                return [...prev, nextBlock];
+            }
+            const next = [...prev];
+            next.splice(afterIndex + 1, 0, nextBlock);
+            return next;
+        });
+    };
+
+    const updateBlockField = (index, field, value) => {
+        setContentBlocks((prev) => prev.map((blk, i) => (i === index ? { ...blk, [field]: value } : blk)));
+    };
+
+    const moveBlock = (index, direction) => {
+        const target = index + direction;
+        setContentBlocks((prev) => {
+            if (target < 0 || target >= prev.length) return prev;
+            const next = [...prev];
+            const [moved] = next.splice(index, 1);
+            next.splice(target, 0, moved);
+            return next;
+        });
+    };
+
+    const removeBlock = (index) => {
+        setContentBlocks((prev) => {
+            const next = prev.filter((_, i) => i !== index);
+            return next.length > 0 ? next : [makeBlock('paragraph')];
+        });
+    };
+
+    const triggerImagePicker = (mode = 'append', index = null) => {
+        imageInsertTargetRef.current = { mode, index };
         imageInputRef.current?.click();
     };
 
@@ -219,17 +260,16 @@ export default function AdminShortNotes() {
 
         const supportedImageTypes = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
         if (!supportedImageTypes.has(file.type.toLowerCase())) {
-            setError('Choose a JPG, PNG, GIF, or WebP image.');
+            setModalError('Choose a JPG, PNG, GIF, or WebP image.');
             return;
         }
         const fileError = validateFileByKind(file);
         if (fileError) {
-            setError(fileError);
+            setModalError(fileError);
             return;
         }
 
-        setError('');
-        setSuccess('');
+        setModalError('');
         setUploadingImage(true);
         try {
             const formData = new FormData();
@@ -242,29 +282,24 @@ export default function AdminShortNotes() {
                 throw new Error('The image upload returned an unsupported image URL.');
             }
 
-            const { start, end } = imageCursorRef.current;
-            const alt = file.name
-                .replace(/\.[^.]+$/, '')
-                .split('[').join('')
-                .split(']').join('')
-                .split('\\').join('')
-                .trim() || 'Note image';
-            const markdownUrl = imageUrl.toString().replace(/[()]/g, (character) => encodeURIComponent(character));
-            const marker = `![${alt}](${markdownUrl})`;
-            const before = noteContent.slice(0, start);
-            const after = noteContent.slice(end);
-            const insertion = `${before && !before.endsWith('\n') ? '\n' : ''}${marker}${after && !after.startsWith('\n') ? '\n' : '\n'}`;
-            const updatedContent = `${before}${insertion}${after}`;
-            setNoteContent(updatedContent);
-            window.setTimeout(() => {
-                const textarea = noteContentRef.current;
-                if (!textarea) return;
-                const cursor = before.length + insertion.length;
-                textarea.focus();
-                textarea.setSelectionRange(cursor, cursor);
-            }, 0);
+            const { mode, index } = imageInsertTargetRef.current;
+            const cleanUrl = imageUrl.toString();
+
+            setContentBlocks((prev) => {
+                if (mode === 'replace' && index !== null && prev[index]) {
+                    return prev.map((blk, i) => (i === index ? { ...blk, url: cleanUrl } : blk));
+                }
+                const imageBlock = makeBlock('image', { url: cleanUrl, caption: '' });
+                if (mode === 'after' && index !== null && index >= 0 && index < prev.length) {
+                    const next = [...prev];
+                    next.splice(index + 1, 0, imageBlock);
+                    return next;
+                }
+                // Drop empty single trailing placeholder when appending first image to an empty note? Keep existing text if typed; only replace if single empty paragraph? Better: append cleanly or if single empty paragraph? No, keep empty paragraph only if they want text above, or append below!
+                return [...prev, imageBlock];
+            });
         } catch (requestError) {
-            setError(getErrorMessage(requestError, 'Could not upload this image.'));
+            setModalError(getErrorMessage(requestError, 'Could not upload this image.'));
         } finally {
             setUploadingImage(false);
         }
@@ -396,13 +431,15 @@ export default function AdminShortNotes() {
 
     const openCreateNoteModal = () => {
         setError('');
+        setModalError('');
         setSuccess('');
         setEditingNote(null);
         setNoteMode('text');
+        setPreviewNoteText(false);
         setNoteTitle('');
         setNoteSubtitle('');
         setNoteDescription('');
-        setNoteContent('');
+        setContentBlocks([makeBlock('paragraph')]);
         setObjectivesText('');
         setPdfFile(null);
         setExistingPdfUrl('');
@@ -414,14 +451,16 @@ export default function AdminShortNotes() {
 
     const openEditNoteModal = (note) => {
         setError('');
+        setModalError('');
         setSuccess('');
         setEditingNote(note);
         const isPdfOnly = Boolean(note.pdfUrl && !note.content);
         setNoteMode(isPdfOnly ? 'pdf' : 'text');
+        setPreviewNoteText(false);
         setNoteTitle(note.title || '');
         setNoteSubtitle(note.subtitle || '');
         setNoteDescription(note.description || '');
-        setNoteContent(note.content || '');
+        setContentBlocks(parseContentToBlocks(note.content || ''));
         setObjectivesText(Array.isArray(note.learningObjectives) ? note.learningObjectives.join('\n') : '');
         setPdfFile(null);
         setExistingPdfUrl(note.pdfUrl || '');
@@ -433,34 +472,37 @@ export default function AdminShortNotes() {
 
     const saveNote = async (event) => {
         event.preventDefault();
+        setModalError('');
         setError('');
         setSuccess('');
 
         if (!selectedChapter) {
-            setError('Choose a chapter before adding a short note.');
+            setModalError('Choose a chapter before adding a short note.');
             return;
         }
         if (!noteTitle.trim()) {
-            setError('Enter a short-note title.');
+            setModalError('Enter a short-note title.');
             return;
         }
-        if (noteMode === 'text' && !noteContent.trim()) {
-            setError('Write some note text before saving.');
+
+        const serializedContent = noteMode === 'text' ? serializeBlocksToContent(contentBlocks) : '';
+        if (noteMode === 'text' && !serializedContent) {
+            setModalError('Add at least one subtopic, paragraph, or image before saving.');
             return;
         }
         if (noteMode === 'pdf' && !pdfFile && !existingPdfUrl) {
-            setError('Choose a PDF file to upload.');
+            setModalError('Choose a PDF file to upload.');
             return;
         }
         if (pdfFile) {
             const isPdf = pdfFile.type === 'application/pdf' || pdfFile.name.toLowerCase().endsWith('.pdf');
             if (!isPdf) {
-                setError('Only PDF files can be attached to a short note.');
+                setModalError('Only PDF files can be attached to a short note.');
                 return;
             }
             const fileError = validateFileByKind(pdfFile);
             if (fileError) {
-                setError(fileError);
+                setModalError(fileError);
                 return;
             }
         }
@@ -483,7 +525,7 @@ export default function AdminShortNotes() {
                 title: noteTitle.trim(),
                 subtitle: noteSubtitle.trim() || null,
                 description: noteDescription.trim() || null,
-                content: noteMode === 'text' ? noteContent.trim() : null,
+                content: noteMode === 'text' ? serializedContent : null,
                 learningObjectives: objectivesText.split('\n').map((item) => item.trim()).filter(Boolean),
                 isPremium,
                 pdfUrl: pdfUrl || null,
@@ -515,7 +557,7 @@ export default function AdminShortNotes() {
             setNoteTitle('');
             setNoteSubtitle('');
             setNoteDescription('');
-            setNoteContent('');
+            setContentBlocks([makeBlock('paragraph')]);
             setObjectivesText('');
             setPdfFile(null);
             setExistingPdfUrl('');
@@ -524,7 +566,7 @@ export default function AdminShortNotes() {
             setIsPremium(false);
             setNoteModalOpen(false);
         } catch (requestError) {
-            setError(getErrorMessage(requestError, 'Could not save this short note.'));
+            setModalError(getErrorMessage(requestError, 'Could not save this short note.'));
         } finally {
             setSavingNote(false);
         }
@@ -909,14 +951,20 @@ export default function AdminShortNotes() {
                             </button>
                         </header>
                         <div className="overflow-y-auto px-5 py-5 sm:px-7">
-                            <div className="mt-4 grid grid-cols-2 gap-2" role="group" aria-label="Note format">
+                            {modalError && (
+                                <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
+                                    {modalError}
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Note format">
                                 <button
                                     type="button"
                                     onClick={() => {
                                         setNoteMode('text');
                                         setPdfFile(null);
                                         if (pdfInputRef.current) pdfInputRef.current.value = '';
-                                        setError('');
+                                        setModalError('');
                                     }}
                                     className={`rounded-lg border px-3 py-3 text-sm font-bold ${noteMode === 'text' ? 'border-[#0F4C81] bg-[#edf4fa] text-[#0F4C81]' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
                                 >
@@ -926,8 +974,7 @@ export default function AdminShortNotes() {
                                     type="button"
                                     onClick={() => {
                                         setNoteMode('pdf');
-                                        setNoteContent('');
-                                        setError('');
+                                        setModalError('');
                                     }}
                                     className={`rounded-lg border px-3 py-3 text-sm font-bold ${noteMode === 'pdf' ? 'border-[#0F4C81] bg-[#edf4fa] text-[#0F4C81]' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
                                 >
@@ -965,20 +1012,35 @@ export default function AdminShortNotes() {
                                     />
                                 </label>
                                 {noteMode === 'text' && (
-                                    <label className="block text-sm font-bold text-gray-600">
-                                        Note text and images
-                                        <textarea
-                                            ref={noteContentRef}
-                                            value={noteContent}
-                                            onChange={(event) => setNoteContent(event.target.value)}
-                                            disabled={uploadingImage}
-                                            rows={7}
-                                            className="mt-2 w-full rounded-xl border border-gray-200 px-3 py-3 font-normal text-gray-800 focus:border-[#0F4C81] focus:outline-none"
-                                            placeholder="Write the note students will read. Insert images at the cursor position."
-                                        />
-                                        <span className="mt-1 block font-normal text-gray-400">
-                                            Images are inserted at the cursor and displayed inline to students. Maximum image size: {UPLOAD_LIMITS_MB.image} MB.
-                                        </span>
+                                    <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50/70 p-4">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <p className="text-sm font-extrabold text-[#0B3A63]">
+                                                    Note sections (Subtopics, Paragraphs &amp; Images)
+                                                </p>
+                                                <p className="text-[11px] font-medium text-gray-500">
+                                                    Add subtopics, paragraphs, or images anywhere and reorder them freely. Max image size: {UPLOAD_LIMITS_MB.image} MB.
+                                                </p>
+                                            </div>
+                                            <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-xs font-bold">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setPreviewNoteText(false)}
+                                                    className={`rounded-md px-3 py-1.5 transition ${!previewNoteText ? 'bg-[#0F4C81] text-white' : 'text-gray-600 hover:text-[#0B3A63]'}`}
+                                                >
+                                                    Edit Blocks
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setPreviewNoteText(true)}
+                                                    className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 transition ${previewNoteText ? 'bg-[#0F4C81] text-white' : 'text-gray-600 hover:text-[#0B3A63]'}`}
+                                                >
+                                                    <EyeIcon className="h-3.5 w-3.5" />
+                                                    Preview
+                                                </button>
+                                            </div>
+                                        </div>
+
                                         <input
                                             ref={imageInputRef}
                                             type="file"
@@ -986,18 +1048,170 @@ export default function AdminShortNotes() {
                                             onChange={uploadNoteImage}
                                             className="hidden"
                                         />
-                                        <button
-                                            type="button"
-                                            onClick={selectImageInsertionPoint}
-                                            disabled={uploadingImage}
-                                            className="mt-2 inline-flex items-center gap-2 rounded-lg border border-[#0F4C81] px-3 py-2 text-sm font-bold text-[#0F4C81] hover:bg-[#edf4fa] disabled:opacity-50"
-                                        >
-                                            {uploadingImage
-                                                ? <ArrowPathIcon className="h-4 w-4 animate-spin" />
-                                                : <PhotoIcon className="h-4 w-4" />}
-                                            {uploadingImage ? 'Uploading image...' : 'Insert image'}
-                                        </button>
-                                    </label>
+
+                                        {previewNoteText ? (
+                                            <div className="rounded-xl border border-gray-200 bg-white p-4 min-h-36">
+                                                {serializeBlocksToContent(contentBlocks) ? (
+                                                    <RichNoteContent content={serializeBlocksToContent(contentBlocks)} />
+                                                ) : (
+                                                    <p className="text-xs text-gray-400">Nothing added yet. Switch to Edit Blocks to add subtopics, paragraphs, or images.</p>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <div className="space-y-3">
+                                                {contentBlocks.map((block, idx) => (
+                                                    <div key={block.id} className="space-y-2">
+                                                        <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-2xs">
+                                                            <div className="mb-2 flex items-center justify-between gap-2">
+                                                                <span className={`rounded px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ${
+                                                                    block.type === 'heading'
+                                                                        ? 'bg-orange-50 text-[#d95314] border border-orange-200'
+                                                                        : block.type === 'image'
+                                                                            ? 'bg-[#edf4fa] text-[#0F4C81] border border-[#0F4C81]/20'
+                                                                            : 'bg-gray-100 text-gray-600'
+                                                                }`}>
+                                                                    {block.type === 'heading' ? 'Subtopic' : block.type === 'image' ? 'Image' : 'Paragraph'}
+                                                                </span>
+                                                                <div className="flex items-center gap-1">
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={idx === 0}
+                                                                        onClick={() => moveBlock(idx, -1)}
+                                                                        title="Move up"
+                                                                        className="rounded p-1 text-gray-400 hover:bg-[#edf4fa] hover:text-[#0F4C81] disabled:opacity-30"
+                                                                    >
+                                                                        <ArrowUpIcon className="h-3.5 w-3.5" />
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={idx === contentBlocks.length - 1}
+                                                                        onClick={() => moveBlock(idx, 1)}
+                                                                        title="Move down"
+                                                                        className="rounded p-1 text-gray-400 hover:bg-[#edf4fa] hover:text-[#0F4C81] disabled:opacity-30"
+                                                                    >
+                                                                        <ArrowDownIcon className="h-3.5 w-3.5" />
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => removeBlock(idx)}
+                                                                        title="Remove section"
+                                                                        className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-600"
+                                                                    >
+                                                                        <XMarkIcon className="h-3.5 w-3.5" />
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+
+                                                            {block.type === 'heading' && (
+                                                                <input
+                                                                    type="text"
+                                                                    value={block.text}
+                                                                    onChange={(e) => updateBlockField(idx, 'text', e.target.value)}
+                                                                    placeholder="Subtopic title (e.g. 1.1 Laws of Motion)"
+                                                                    className="w-full rounded-lg border border-gray-200 border-l-4 border-l-[#F26522] px-3 py-2 text-sm font-extrabold text-[#0B3A63] focus:border-[#0F4C81] focus:outline-none"
+                                                                />
+                                                            )}
+
+                                                            {block.type === 'paragraph' && (
+                                                                <textarea
+                                                                    rows={4}
+                                                                    value={block.text}
+                                                                    onChange={(e) => updateBlockField(idx, 'text', e.target.value)}
+                                                                    placeholder="Write paragraph text..."
+                                                                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm font-normal text-gray-800 focus:border-[#0F4C81] focus:outline-none"
+                                                                />
+                                                            )}
+
+                                                            {block.type === 'image' && (
+                                                                <div className="space-y-2">
+                                                                    <img
+                                                                        src={block.url}
+                                                                        alt={block.caption || 'Note image'}
+                                                                        className="max-h-56 rounded-lg border border-gray-200 bg-gray-50 object-contain"
+                                                                    />
+                                                                    <div className="flex flex-wrap items-center gap-2">
+                                                                        <input
+                                                                            type="text"
+                                                                            value={block.caption}
+                                                                            onChange={(e) => updateBlockField(idx, 'caption', e.target.value)}
+                                                                            placeholder="Optional image caption (e.g. Figure 1.2)"
+                                                                            className="flex-1 min-w-[180px] rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 focus:border-[#0F4C81] focus:outline-none"
+                                                                        />
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={uploadingImage}
+                                                                            onClick={() => triggerImagePicker('replace', idx)}
+                                                                            className="rounded-lg border border-[#0F4C81]/30 px-2.5 py-1.5 text-xs font-bold text-[#0F4C81] hover:bg-[#edf4fa] disabled:opacity-50"
+                                                                        >
+                                                                            Replace image
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </div>
+
+                                                        {/* Insert below bar so items can be placed anywhere */}
+                                                        <div className="flex flex-wrap items-center justify-end gap-1.5 px-1 text-[11px] font-bold text-gray-400">
+                                                            <span>Insert below:</span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => insertTextBlock('heading', idx)}
+                                                                className="rounded border border-gray-200 bg-white px-2 py-0.5 text-[#d95314] hover:bg-orange-50"
+                                                            >
+                                                                + Subtopic
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => insertTextBlock('paragraph', idx)}
+                                                                className="rounded border border-gray-200 bg-white px-2 py-0.5 text-[#0B3A63] hover:bg-[#edf4fa]"
+                                                            >
+                                                                + Paragraph
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={uploadingImage}
+                                                                onClick={() => triggerImagePicker('after', idx)}
+                                                                className="rounded border border-gray-200 bg-white px-2 py-0.5 text-[#0F4C81] hover:bg-[#edf4fa] disabled:opacity-50"
+                                                            >
+                                                                + Image
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ))}
+
+                                                {/* Bottom Append Toolbar */}
+                                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => insertTextBlock('heading')}
+                                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#F26522] bg-white px-3 py-2 text-xs font-extrabold text-[#d95314] hover:bg-orange-50"
+                                                    >
+                                                        <PlusIcon className="h-3.5 w-3.5" />
+                                                        Add Subtopic
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => insertTextBlock('paragraph')}
+                                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#0B3A63] bg-white px-3 py-2 text-xs font-extrabold text-[#0B3A63] hover:bg-[#edf4fa]"
+                                                    >
+                                                        <PlusIcon className="h-3.5 w-3.5" />
+                                                        Add Paragraph
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={uploadingImage}
+                                                        onClick={() => triggerImagePicker('append')}
+                                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F4C81] bg-white px-3 py-2 text-xs font-extrabold text-[#0F4C81] hover:bg-[#edf4fa] disabled:opacity-50"
+                                                    >
+                                                        {uploadingImage
+                                                            ? <ArrowPathIcon className="h-3.5 w-3.5 animate-spin" />
+                                                            : <PhotoIcon className="h-3.5 w-3.5" />}
+                                                        {uploadingImage ? 'Uploading image...' : 'Add Image'}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
                                 )}
                                 {noteMode === 'pdf' && (
                                     <label className="block text-sm font-bold text-gray-600">
