@@ -43,6 +43,8 @@ export const parseNationalExamCsv = async (buffer) => new Promise((resolve) => {
         }
     });
 
+    let expectedMetadataKey = null;
+
     parser.on("data", (row) => {
         csvRecordNumber += 1;
         const rowNumber = csvRecordNumber + 1;
@@ -51,9 +53,30 @@ export const parseNationalExamCsv = async (buffer) => new Promise((resolve) => {
 
         if (headerErrors.length) return;
 
+        const rawSubject = String(row.subject ?? "").trim();
+        const rawGrade = String(row.grade ?? "").trim();
+        const rowMetadataKey = rawSubject && rawGrade
+            ? `${Number.parseInt(rawGrade, 10)}|${rawSubject.toLocaleLowerCase()}`
+            : null;
+        if (!expectedMetadataKey && rowMetadataKey && !Number.isNaN(Number.parseInt(rawGrade, 10))) {
+            expectedMetadataKey = rowMetadataKey;
+        }
+
+        const rowIssues = [];
         const parsed = nationalExamCsvRowSchema.safeParse(row);
         if (!parsed.success) {
-            validationErrors.push({ row: rowNumber, errors: formatZodIssues(parsed.error) });
+            rowIssues.push(...formatZodIssues(parsed.error));
+        }
+
+        if (expectedMetadataKey && rowMetadataKey && rowMetadataKey !== expectedMetadataKey) {
+            rowIssues.push({
+                field: "subject/grade",
+                message: "All rows in one CSV import must have the same subject and grade.",
+            });
+        }
+
+        if (rowIssues.length > 0) {
+            validationErrors.push({ row: rowNumber, errors: rowIssues });
             return;
         }
         parsedRows.push({ row: rowNumber, data: parsed.data });
