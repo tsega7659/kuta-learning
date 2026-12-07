@@ -52,6 +52,7 @@ model User {
   createdBatches   SchoolLicenseBatch[]  @relation("CreatedLicenseBatches")
   redeemedKeys     ActivationKey[]       @relation("RedeemedActivationKeys")
   examAccesses     StudentExamAccess[]
+  examPurchases    StudentExamPurchase[]
 }
 
 model StudentProfile {
@@ -346,6 +347,7 @@ model NationalExam {
   questions       ExamQuestion[]
   attempts        NationalExamAttempt[]
   pricingRules    ExamPricingRule[]
+  purchases       StudentExamPurchase[]
 
   @@unique([subjectId, year, gradeLevel])
 }
@@ -394,6 +396,7 @@ model NationalExamAttempt {
   status               ExamAttemptStatus    @default(IN_PROGRESS)
   score                Int                  @default(0)
   maxScore             Int                  @default(0)
+  questionLimit       Int?
   correctAnswers       Int                  @default(0)
   incorrectAnswers     Int                  @default(0)
   accuracyPercentage   Float                @default(0)
@@ -452,6 +455,8 @@ model ShortNote {
   id                 String      @id @default(uuid())
   chapterId          String
   chapter            NoteChapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  topicId            String?
+  topic              ExamTopic?  @relation(fields: [topicId], references: [id], onDelete: SetNull)
   title              String
   subtitle           String?
   description        String?
@@ -466,6 +471,7 @@ model ShortNote {
   updatedAt          DateTime    @updatedAt
 
   @@unique([chapterId, order])
+  @@index([topicId])
 }
 
 model NoteProgress {
@@ -510,6 +516,13 @@ model Bookmark {
 enum ExamAccessType {
   FREE
   PAID
+  PREVIEW
+}
+
+enum ExamPurchaseStatus {
+  PENDING
+  PAID
+  CANCELLED
 }
 
 enum PricingScope {
@@ -546,11 +559,8 @@ model ExamPricingRule {
   examId          String?
   exam            NationalExam?  @relation(fields: [examId], references: [id], onDelete: Cascade)
   accessType      ExamAccessType @default(FREE)
-  monthlyPrice    Float?         // ETB (e.g. 99 ETB)
-  quarterlyPrice  Float?         // ETB (e.g. 249 ETB)
-  annualPrice     Float?         // ETB (e.g. 699 ETB)
-  perSubjectPrice Float?         // ETB (e.g. 50-100 ETB)
-  perExamPrice    Float?         // ETB (e.g. 50-100 ETB)
+  perExamPrice    Float?
+  shortNotesPrice Float?
   isActive        Boolean        @default(true)
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -577,8 +587,10 @@ model SchoolLicenseBatch {
   schoolId        String
   school          School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   gradeLevel      Int
-  subjectId       String
-  subject         ExamSubject     @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  subjectId       String?
+  subject         ExamSubject?    @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  allSubjects     Boolean         @default(false)
+  includeShortNotes Boolean       @default(false)
   startYear       Int
   endYear         Int
   quantity        Int
@@ -599,12 +611,13 @@ model ActivationKey {
   batch            SchoolLicenseBatch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
   code             String              @unique
   status           ActivationKeyStatus @default(UNUSED)
+  isRegenerated     Boolean             @default(false)
   redeemedByUserId String?
   redeemedByUser   User?               @relation("RedeemedActivationKeys", fields: [redeemedByUserId], references: [id], onDelete: SetNull)
   redeemedAt       DateTime?
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
-  studentAccess    StudentExamAccess?
+  studentAccess    StudentExamAccess[]
 
   @@index([batchId, status])
 }
@@ -618,13 +631,30 @@ model StudentExamAccess {
   subject         ExamSubject    @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   startYear       Int
   endYear         Int
+  includeShortNotes Boolean      @default(false)
   source          String         @default("ACTIVATION_KEY")
-  activationKeyId String?        @unique
+  activationKeyId String?
   activationKey   ActivationKey? @relation(fields: [activationKeyId], references: [id], onDelete: SetNull)
   expiresAt       DateTime?
   createdAt       DateTime       @default(now())
 
   @@index([studentId, gradeLevel, subjectId])
+}
+
+model StudentExamPurchase {
+  id                 String              @id @default(uuid())
+  studentId          String
+  student            User                @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  examId             String
+  exam               NationalExam        @relation(fields: [examId], references: [id], onDelete: Cascade)
+  includesShortNotes Boolean             @default(false)
+  amount             Float
+  status             ExamPurchaseStatus  @default(PENDING)
+  paidAt             DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([studentId, examId, status])
 }
 
 // ── Phase 2: Exam-to-Topic Alignment ──
@@ -639,6 +669,7 @@ model ExamTopic {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   questions      ExamQuestion[]
+  notes          ShortNote[]
 
   @@unique([gradeLevel, subjectId, normalizedName])
   @@index([gradeLevel, subjectId])

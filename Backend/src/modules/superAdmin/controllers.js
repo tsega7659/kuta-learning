@@ -2,6 +2,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../prisma.js";
 import { sendLicenseBatchEmail } from "../../services/emailService.js";
+import { selectExamPricingRule } from "../nationalExams/accessService.js";
 
 const KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -15,11 +16,14 @@ const randomSegment = (length = 4) => {
 };
 
 const normalizeSubjectTag = (subject) => {
-    const raw = (subject.code || subject.name || "SUBJ")
+    const raw = (subject?.code || subject?.name || "ALL")
         .toUpperCase()
         .replace(/[^A-Z0-9]/g, "");
     return (raw.slice(0, 4) || "SUBJ").padEnd(4, "X").slice(0, 4);
 };
+
+const displayLicenseSubject = (subject) =>
+    subject || { id: null, name: "All subjects", code: null };
 
 const generateUniqueCodes = async (gradeLevel, subject, quantity) => {
     const tag = normalizeSubjectTag(subject);
@@ -70,6 +74,7 @@ const buildBatchCsv = (batch) => {
         "School",
         "Grade",
         "Subject",
+        "ShortNotes",
         "YearRange",
         "RedeemedBy",
         "RedeemedAt",
@@ -85,7 +90,8 @@ const buildBatchCsv = (batch) => {
             key.status,
             batch.school.name,
             `Grade ${batch.gradeLevel}`,
-            batch.subject.name,
+            batch.subject?.name || "All subjects",
+            batch.includeShortNotes ? "Included" : "Not included",
             yearRange,
             redeemedBy,
             key.redeemedAt ? new Date(key.redeemedAt).toISOString() : "",
@@ -107,6 +113,7 @@ export const getAnalyticsOverview = async (req, res) => {
             payingStudents,
             studentProfilesByGrade,
             exams,
+            activePricingRules,
             totalSubjects,
             totalSchools,
             activeSchools,
@@ -114,13 +121,34 @@ export const getAnalyticsOverview = async (req, res) => {
             recentBatches,
         ] = await Promise.all([
             prisma.user.count({ where: { role: "STUDENT" } }),
-            prisma.studentProfile.count({ where: { isPremium: true } }),
+            prisma.studentExamPurchase.findMany({
+                where: { status: "PAID" },
+                distinct: ["studentId"],
+                select: { studentId: true },
+            }),
             prisma.studentProfile.groupBy({
                 by: ["gradeLevel"],
                 _count: { _all: true },
             }),
             prisma.nationalExam.findMany({
-                select: { id: true, gradeLevel: true, year: true, isPremium: true },
+                select: {
+                    id: true,
+                    subjectId: true,
+                    gradeLevel: true,
+                    year: true,
+                    isPremium: true,
+                },
+            }),
+            prisma.examPricingRule.findMany({
+                where: { isActive: true },
+                select: {
+                    scopeLevel: true,
+                    gradeLevel: true,
+                    subjectId: true,
+                    examId: true,
+                    accessType: true,
+                    updatedAt: true,
+                },
             }),
             prisma.examSubject.count(),
             prisma.school.count(),
@@ -144,19 +172,27 @@ export const getAnalyticsOverview = async (req, res) => {
             studentProfilesByGrade.map((g) => [g.gradeLevel, g._count._all])
         );
 
+        const examsWithAccess = exams.map((exam) => ({
+            ...exam,
+            accessType:
+                selectExamPricingRule(exam, activePricingRules)?.accessType ||
+                (exam.isPremium ? "PAID" : "FREE"),
+        }));
         const availableYears = Array.from(new Set(exams.map((e) => e.year))).sort((a, b) => b - a);
-        const freeExams = exams.filter((e) => !e.isPremium).length;
-        const paidExams = exams.filter((e) => e.isPremium).length;
+        const freeExams = examsWithAccess.filter((e) => e.accessType === "FREE").length;
+        const paidExams = examsWithAccess.filter((e) => e.accessType === "PAID").length;
+        const previewExams = examsWithAccess.filter((e) => e.accessType === "PREVIEW").length;
 
         const gradeBreakdown = targetGrades.map((grade) => {
-            const gradeExams = exams.filter((e) => e.gradeLevel === grade);
+            const gradeExams = examsWithAccess.filter((e) => e.gradeLevel === grade);
             const years = Array.from(new Set(gradeExams.map((e) => e.year))).sort((a, b) => b - a);
             return {
                 gradeLevel: grade,
                 students: gradeStudentMap.get(grade) || 0,
                 totalExams: gradeExams.length,
-                freeExams: gradeExams.filter((e) => !e.isPremium).length,
-                paidExams: gradeExams.filter((e) => e.isPremium).length,
+                freeExams: gradeExams.filter((e) => e.accessType === "FREE").length,
+                paidExams: gradeExams.filter((e) => e.accessType === "PAID").length,
+                previewExams: gradeExams.filter((e) => e.accessType === "PREVIEW").length,
                 yearsCovered: years.length,
                 minYear: years.length ? years[years.length - 1] : null,
                 maxYear: years.length ? years[0] : null,
@@ -172,7 +208,7 @@ export const getAnalyticsOverview = async (req, res) => {
         res.json({
             students: {
                 total: totalStudents,
-                paying: payingStudents,
+                paying: payingStudents.length,
                 byGrade: {
                     grade6: gradeStudentMap.get(6) || 0,
                     grade8: gradeStudentMap.get(8) || 0,
@@ -186,6 +222,7 @@ export const getAnalyticsOverview = async (req, res) => {
                 yearsCount: availableYears.length,
                 freeExams,
                 paidExams,
+                previewExams,
             },
             licensing: {
                 totalSchools,
@@ -203,7 +240,9 @@ export const getAnalyticsOverview = async (req, res) => {
             recentBatches: recentBatches.map((b) => ({
                 id: b.id,
                 schoolName: b.school.name,
-                subjectName: b.subject.name,
+                subjectName: b.subject?.name || "All subjects",
+                allSubjects: b.allSubjects,
+                includeShortNotes: b.includeShortNotes,
                 gradeLevel: b.gradeLevel,
                 startYear: b.startYear,
                 endYear: b.endYear,
@@ -276,19 +315,16 @@ export const upsertPricingRule = async (req, res) => {
             subjectId,
             examId,
             accessType,
-            monthlyPrice,
-            quarterlyPrice,
-            annualPrice,
-            perSubjectPrice,
             perExamPrice,
+            shortNotesPrice,
             isActive = true,
         } = req.body;
 
         if (!["GRADE", "SUBJECT", "EXAM"].includes(scopeLevel)) {
             return res.status(400).json({ message: "scopeLevel must be GRADE, SUBJECT, or EXAM" });
         }
-        if (!["FREE", "PAID"].includes(accessType)) {
-            return res.status(400).json({ message: "accessType must be FREE or PAID" });
+        if (!["FREE", "PAID", "PREVIEW"].includes(accessType)) {
+            return res.status(400).json({ message: "accessType must be FREE, PAID, or PREVIEW" });
         }
 
         const parsedGrade =
@@ -306,12 +342,22 @@ export const upsertPricingRule = async (req, res) => {
             return res.status(400).json({ message: "examId is required for EXAM scope" });
         }
 
-        const toPriceOrNull = (v) => {
-            if (accessType === "FREE") return 0;
-            if (v === undefined || v === null || v === "") return null;
-            const n = Number(v);
-            return Number.isFinite(n) && n >= 0 ? n : null;
+        const parsePrice = (value, fieldName) => {
+            if (accessType === "FREE") return { value: 0 };
+            if (value === undefined || value === null || value === "") {
+                return { value: null };
+            }
+            const n = Number(value);
+            if (!Number.isFinite(n) || n < 0) {
+                return { error: `${fieldName} must be a non-negative number` };
+            }
+            return { value: n };
         };
+
+        const examPrice = parsePrice(perExamPrice, "perExamPrice");
+        const notesPrice = parsePrice(shortNotesPrice, "shortNotesPrice");
+        if (examPrice.error) return res.status(400).json({ message: examPrice.error });
+        if (notesPrice.error) return res.status(400).json({ message: notesPrice.error });
 
         const payload = {
             scopeLevel,
@@ -319,15 +365,12 @@ export const upsertPricingRule = async (req, res) => {
             subjectId: subjectId || null,
             examId: examId || null,
             accessType,
-            monthlyPrice: toPriceOrNull(monthlyPrice),
-            quarterlyPrice: toPriceOrNull(quarterlyPrice),
-            annualPrice: toPriceOrNull(annualPrice),
-            perSubjectPrice: toPriceOrNull(perSubjectPrice),
-            perExamPrice: toPriceOrNull(perExamPrice),
+            perExamPrice: examPrice.value,
+            shortNotesPrice: notesPrice.value,
             isActive: Boolean(isActive),
         };
 
-        const isPaid = accessType === "PAID" && Boolean(isActive);
+        const isPaid = accessType !== "FREE" && Boolean(isActive);
 
         const rule = await prisma.$transaction(async (tx) => {
             const existing = await tx.examPricingRule.findFirst({
@@ -376,6 +419,37 @@ export const upsertPricingRule = async (req, res) => {
     } catch (err) {
         console.error("Upsert pricing rule error:", err);
         res.status(500).json({ message: "Failed to save pricing rule" });
+    }
+};
+
+export const confirmExamPurchase = async (req, res) => {
+    try {
+        const { purchaseId } = req.params;
+        const purchase = await prisma.studentExamPurchase.findUnique({
+            where: { id: purchaseId },
+            include: {
+                exam: { select: { id: true, title: true } },
+            },
+        });
+        if (!purchase) return res.status(404).json({ message: "Exam purchase not found" });
+        if (purchase.status === "CANCELLED") {
+            return res.status(409).json({ message: "Cancelled purchases cannot be confirmed" });
+        }
+        if (purchase.status === "PAID") {
+            return res.json({ message: "Purchase is already confirmed", purchase });
+        }
+
+        const updated = await prisma.studentExamPurchase.update({
+            where: { id: purchaseId },
+            data: { status: "PAID", paidAt: new Date() },
+        });
+        res.json({
+            message: "Payment confirmed and exam access granted",
+            purchase: updated,
+        });
+    } catch (err) {
+        console.error("Confirm exam purchase error:", err);
+        res.status(500).json({ message: "Failed to confirm exam purchase" });
     }
 };
 
@@ -526,7 +600,9 @@ export const getLicenseBatches = async (req, res) => {
         const formatted = batches.map((b) => ({
             id: b.id,
             school: b.school,
-            subject: b.subject,
+            subject: displayLicenseSubject(b.subject),
+            allSubjects: b.allSubjects,
+            includeShortNotes: b.includeShortNotes,
             gradeLevel: b.gradeLevel,
             startYear: b.startYear,
             endYear: b.endYear,
@@ -576,7 +652,12 @@ export const getLicenseBatchDetails = async (req, res) => {
             return res.status(404).json({ message: "License batch not found" });
         }
 
-        res.json({ batch });
+        res.json({
+            batch: {
+                ...batch,
+                subject: displayLicenseSubject(batch.subject),
+            },
+        });
     } catch (err) {
         console.error("Get batch details error:", err);
         res.status(500).json({ message: "Failed to load batch details" });
@@ -590,6 +671,8 @@ export const generateLicenseBatch = async (req, res) => {
             schoolId,
             gradeLevel,
             subjectId,
+            allSubjects = false,
+            includeShortNotes = false,
             startYear,
             endYear,
             quantity,
@@ -601,11 +684,42 @@ export const generateLicenseBatch = async (req, res) => {
         const parsedStart = Number(startYear);
         const parsedEnd = Number(endYear);
         const parsedQty = Number(quantity);
+        const parsedNegotiatedPrice =
+            negotiatedPrice !== undefined && negotiatedPrice !== null && negotiatedPrice !== ""
+                ? Number(negotiatedPrice)
+                : null;
 
-        if (!schoolId || !subjectId || !parsedGrade || !parsedStart || !parsedEnd || !parsedQty) {
+        if (typeof allSubjects !== "boolean" || typeof includeShortNotes !== "boolean") {
+            return res.status(400).json({ message: "allSubjects and includeShortNotes must be booleans" });
+        }
+        const coversAllSubjects = allSubjects;
+        if (
+            !schoolId ||
+            (!subjectId && !coversAllSubjects) ||
+            !parsedGrade ||
+            !parsedStart ||
+            !parsedEnd ||
+            !parsedQty
+        ) {
             return res.status(400).json({
-                message: "schoolId, gradeLevel, subjectId, startYear, endYear, and quantity are required",
+                message: "schoolId, gradeLevel, startYear, endYear, quantity, and either subjectId or allSubjects are required",
             });
+        }
+        if (
+            !Number.isInteger(parsedGrade) ||
+            !Number.isInteger(parsedStart) ||
+            !Number.isInteger(parsedEnd) ||
+            !Number.isInteger(parsedQty)
+        ) {
+            return res.status(400).json({
+                message: "gradeLevel, startYear, endYear, and quantity must be whole numbers",
+            });
+        }
+        if (
+            parsedNegotiatedPrice !== null &&
+            (!Number.isFinite(parsedNegotiatedPrice) || parsedNegotiatedPrice < 0)
+        ) {
+            return res.status(400).json({ message: "negotiatedPrice must be a non-negative number" });
         }
         if (parsedQty < 1 || parsedQty > 5000) {
             return res.status(400).json({ message: "quantity must be between 1 and 5000" });
@@ -616,11 +730,16 @@ export const generateLicenseBatch = async (req, res) => {
 
         const [school, subject] = await Promise.all([
             prisma.school.findUnique({ where: { id: schoolId } }),
-            prisma.examSubject.findUnique({ where: { id: subjectId } }),
+            subjectId && !coversAllSubjects
+                ? prisma.examSubject.findUnique({ where: { id: subjectId } })
+                : null,
         ]);
 
         if (!school) return res.status(404).json({ message: "School not found" });
-        if (!subject) return res.status(404).json({ message: "Subject not found" });
+        if (subjectId && !subject) return res.status(404).json({ message: "Subject not found" });
+        if (!coversAllSubjects && !subject) {
+            return res.status(400).json({ message: "Choose a subject or select allSubjects" });
+        }
 
         const codes = await generateUniqueCodes(parsedGrade, subject, parsedQty);
 
@@ -629,14 +748,13 @@ export const generateLicenseBatch = async (req, res) => {
                 data: {
                     schoolId,
                     gradeLevel: parsedGrade,
-                    subjectId,
+                    subjectId: coversAllSubjects ? null : subjectId,
+                    allSubjects: coversAllSubjects,
+                    includeShortNotes,
                     startYear: parsedStart,
                     endYear: parsedEnd,
                     quantity: parsedQty,
-                    negotiatedPrice:
-                        negotiatedPrice !== undefined && negotiatedPrice !== null && negotiatedPrice !== ""
-                            ? Number(negotiatedPrice)
-                            : null,
+                    negotiatedPrice: parsedNegotiatedPrice,
                     notes: notes || null,
                     createdById: req.user?.id || null,
                 },
@@ -812,6 +930,7 @@ export const replaceActivationKey = async (req, res) => {
                     batchId: existing.batchId,
                     code: newCode,
                     status: "UNUSED",
+                    isRegenerated: true,
                 },
                 include: {
                     batch: {
@@ -864,7 +983,8 @@ export const exportBatchCsv = async (req, res) => {
 
         const csvContent = buildBatchCsv(batch);
         const safeSchool = batch.school.name.replace(/[^a-zA-Z0-9_-]/g, "_");
-        const safeSubject = batch.subject.name.replace(/[^a-zA-Z0-9_-]/g, "_");
+        const subjectName = batch.subject?.name || "all-subjects";
+        const safeSubject = subjectName.replace(/[^a-zA-Z0-9_-]/g, "_");
         const filename = `kuta-keys-${safeSchool}-G${batch.gradeLevel}-${safeSubject}.csv`;
 
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
@@ -903,7 +1023,8 @@ export const emailBatchCsv = async (req, res) => {
 
         const csvContent = buildBatchCsv(batch);
         const safeSchool = batch.school.name.replace(/[^a-zA-Z0-9_-]/g, "_");
-        const safeSubject = batch.subject.name.replace(/[^a-zA-Z0-9_-]/g, "_");
+        const subjectName = batch.subject?.name || "All subjects";
+        const safeSubject = subjectName.replace(/[^a-zA-Z0-9_-]/g, "_");
         const filename = `kuta-keys-${safeSchool}-G${batch.gradeLevel}-${safeSubject}.csv`;
 
         const result = await sendLicenseBatchEmail({
@@ -911,7 +1032,7 @@ export const emailBatchCsv = async (req, res) => {
             schoolName: batch.school.name,
             contactPerson: batch.school.contactPerson,
             gradeLevel: batch.gradeLevel,
-            subjectName: batch.subject.name,
+            subjectName,
             startYear: batch.startYear,
             endYear: batch.endYear,
             quantity: batch.quantity,

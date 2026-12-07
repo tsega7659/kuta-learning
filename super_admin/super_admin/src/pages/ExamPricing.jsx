@@ -9,11 +9,8 @@ const DEFAULT_FORM = {
   subjectId: "",
   examId: "",
   accessType: "PAID",
-  monthlyPrice: "99",
-  quarterlyPrice: "249",
-  annualPrice: "699",
-  perSubjectPrice: "80",
-  perExamPrice: "50",
+  perExamPrice: "",
+  shortNotesPrice: "",
 };
 
 export default function ExamPricing() {
@@ -89,11 +86,16 @@ export default function ExamPricing() {
       if (gradeFilter !== "ALL" && e.gradeLevel !== Number(gradeFilter)) return false;
       if (subjectFilter !== "ALL" && e.subjectId !== subjectFilter) return false;
       if (yearFilter !== "ALL" && e.year !== Number(yearFilter)) return false;
-      const status = e.isPremium ? "PAID" : "FREE";
+      const rule =
+        ruleLookup.byExam.get(e.id) ||
+        ruleLookup.bySubject.get(`${e.subjectId}:${e.gradeLevel}`) ||
+        ruleLookup.bySubject.get(`${e.subjectId}:ALL`) ||
+        ruleLookup.byGrade.get(e.gradeLevel);
+      const status = rule?.accessType || e.accessType || (e.isPremium ? "PAID" : "FREE");
       if (accessFilter !== "ALL" && status !== accessFilter) return false;
       return true;
     });
-  }, [exams, gradeFilter, subjectFilter, yearFilter, accessFilter]);
+  }, [exams, gradeFilter, subjectFilter, yearFilter, accessFilter, ruleLookup]);
 
   const openModal = ({ scopeLevel, gradeLevel = "", subjectId = "", examId = "", title }) => {
     let existing = null;
@@ -111,11 +113,8 @@ export default function ExamPricing() {
       subjectId: subjectId || "",
       examId: examId || "",
       accessType: existing?.accessType || "PAID",
-      monthlyPrice: existing?.monthlyPrice != null ? String(existing.monthlyPrice) : "99",
-      quarterlyPrice: existing?.quarterlyPrice != null ? String(existing.quarterlyPrice) : "249",
-      annualPrice: existing?.annualPrice != null ? String(existing.annualPrice) : "699",
-      perSubjectPrice: existing?.perSubjectPrice != null ? String(existing.perSubjectPrice) : "80",
-      perExamPrice: existing?.perExamPrice != null ? String(existing.perExamPrice) : "50",
+      perExamPrice: existing?.perExamPrice != null ? String(existing.perExamPrice) : "",
+      shortNotesPrice: existing?.shortNotesPrice != null ? String(existing.shortNotesPrice) : "",
     });
     setModalOpen(true);
   };
@@ -131,11 +130,8 @@ export default function ExamPricing() {
         subjectId: form.subjectId || null,
         examId: form.examId || null,
         accessType: form.accessType,
-        monthlyPrice: form.monthlyPrice,
-        quarterlyPrice: form.quarterlyPrice,
-        annualPrice: form.annualPrice,
-        perSubjectPrice: form.perSubjectPrice,
-        perExamPrice: form.perExamPrice,
+        perExamPrice: form.perExamPrice || null,
+        shortNotesPrice: form.shortNotesPrice || null,
         isActive: true,
       });
       setModalOpen(false);
@@ -155,7 +151,7 @@ export default function ExamPricing() {
             Exam Business Logic &amp; Pricing Rules
           </h2>
           <p className="text-xs text-slate-500">
-            Configure FREE vs. PAID access at the Grade, Subject, or individual Exam (Year) level in ETB.
+            Set one-time exam prices and optional short-notes add-ons at grade, subject, or exam level.
           </p>
         </div>
 
@@ -244,6 +240,7 @@ export default function ExamPricing() {
             <option value="ALL">All</option>
             <option value="FREE">FREE</option>
             <option value="PAID">PAID</option>
+            <option value="PREVIEW">PREVIEW</option>
           </select>
         </div>
 
@@ -278,29 +275,29 @@ export default function ExamPricing() {
                 <th className="px-4 py-2.5">Year</th>
                 <th className="px-4 py-2.5">Stream</th>
                 <th className="px-4 py-2.5">Access</th>
-                <th className="px-4 py-2.5 text-right">Monthly (ETB)</th>
-                <th className="px-4 py-2.5 text-right">Per Subject</th>
-                <th className="px-4 py-2.5 text-right">Per Exam</th>
+                <th className="px-4 py-2.5 text-right">Exam only (ETB)</th>
+                <th className="px-4 py-2.5 text-right">Short notes add-on (ETB)</th>
                 <th className="px-4 py-2.5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
                     Loading exam pricing matrix...
                   </td>
                 </tr>
               ) : filteredExams.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
                     No exams match the selected filters.
                   </td>
                 </tr>
               ) : (
                 filteredExams.map((exam) => {
                   const rule = getEffectiveRule(exam);
-                  const accessStatus = exam.isPremium ? "PAID" : "FREE";
+                  const accessStatus =
+                    rule?.accessType || exam.accessType || (exam.isPremium ? "PAID" : "FREE");
                   return (
                     <tr key={exam.id} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5 font-medium text-slate-900">
@@ -315,22 +312,13 @@ export default function ExamPricing() {
                       <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
                         {accessStatus === "FREE"
                           ? "0"
-                          : rule?.monthlyPrice != null
-                          ? `${rule.monthlyPrice}`
-                          : "—"}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
-                        {accessStatus === "FREE"
-                          ? "0"
-                          : rule?.perSubjectPrice != null
-                          ? `${rule.perSubjectPrice}`
-                          : "—"}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
-                        {accessStatus === "FREE"
-                          ? "0"
                           : rule?.perExamPrice != null
                           ? `${rule.perExamPrice}`
+                          : "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
+                        {rule?.shortNotesPrice != null
+                          ? `${rule.shortNotesPrice}`
                           : "—"}
                       </td>
                       <td className="px-4 py-2.5 text-right">
@@ -377,8 +365,8 @@ export default function ExamPricing() {
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
                   Access Type
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {["FREE", "PAID"].map((t) => (
+                <div className="grid grid-cols-3 gap-2">
+                  {["FREE", "PAID", "PREVIEW"].map((t) => (
                     <button
                       key={t}
                       type="button"
@@ -393,72 +381,41 @@ export default function ExamPricing() {
                     </button>
                   ))}
                 </div>
+                {form.accessType === "PREVIEW" && (
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    Students can try the first five questions before purchasing.
+                  </p>
+                )}
               </div>
 
-              {form.accessType === "PAID" && (
+              {form.accessType !== "FREE" && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Monthly Pass (ETB)
+                      Exam only (ETB, one-time)
                     </label>
                     <input
                       type="number"
+                      required
                       min="0"
-                      step="1"
-                      value={form.monthlyPrice}
-                      onChange={(e) => setForm({ ...form, monthlyPrice: e.target.value })}
-                      className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Quarterly Pass (ETB)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={form.quarterlyPrice}
-                      onChange={(e) => setForm({ ...form, quarterlyPrice: e.target.value })}
-                      className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Annual Pass (ETB)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={form.annualPrice}
-                      onChange={(e) => setForm({ ...form, annualPrice: e.target.value })}
-                      className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Per-Subject (ETB)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={form.perSubjectPrice}
-                      onChange={(e) => setForm({ ...form, perSubjectPrice: e.target.value })}
-                      className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Per-Exam Paper (ETB)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
+                      step="0.01"
                       value={form.perExamPrice}
                       onChange={(e) => setForm({ ...form, perExamPrice: e.target.value })}
+                      placeholder="Required for exam purchase"
+                      className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Short-notes add-on (ETB, one-time)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.shortNotesPrice}
+                      onChange={(e) => setForm({ ...form, shortNotesPrice: e.target.value })}
+                      placeholder="Leave blank to disable"
                       className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
                     />
                   </div>

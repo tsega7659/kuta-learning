@@ -51,6 +51,8 @@ export default function SchoolsLicensing() {
     schoolId: "",
     gradeLevel: "12",
     subjectId: "",
+    allSubjects: false,
+    includeShortNotes: false,
     startYear: "2010",
     endYear: "2024",
     quantity: "40",
@@ -77,6 +79,7 @@ export default function SchoolsLicensing() {
 
   // Confirm modals
   const [confirmAction, setConfirmAction] = useState(null);
+  const [confirmActionLoading, setConfirmActionLoading] = useState(false);
   // { type: 'deactivate' | 'replace' | 'revokeInspect', keyId, keyCode }
 
   const loadAll = async () => {
@@ -165,9 +168,9 @@ export default function SchoolsLicensing() {
     }
   };
 
-  const handleRevokeKey = async (keyId) => {
+  const handleRevokeKey = async (keyId, keyCode) => {
     try {
-      await api.patch(`/super-admin/licenses/keys/${keyId}/revoke`);
+      const { data } = await api.patch(`/super-admin/licenses/keys/${keyId}/revoke`);
       if (inspectBatch) {
         await handleInspectBatch(inspectBatch.id);
       }
@@ -175,6 +178,10 @@ export default function SchoolsLicensing() {
         await loadManagedKeys();
       }
       await loadAll();
+      setFeedback({
+        type: "success",
+        text: data.message || `Activation code "${keyCode}" deactivated`,
+      });
     } catch (err) {
       setFeedback({
         type: "error",
@@ -184,13 +191,18 @@ export default function SchoolsLicensing() {
   };
 
   const handleConfirmAction = async () => {
-    if (!confirmAction) return;
-    const { type, keyId } = confirmAction;
-    setConfirmAction(null);
-    if (type === "deactivate" || type === "revokeInspect") {
-      await handleRevokeKey(keyId);
-    } else if (type === "replace") {
-      await handleReplaceKey(keyId);
+    if (!confirmAction || confirmActionLoading) return;
+    const { type, keyId, keyCode } = confirmAction;
+    setConfirmActionLoading(true);
+    try {
+      if (type === "deactivate" || type === "revokeInspect") {
+        await handleRevokeKey(keyId, keyCode);
+      } else if (type === "replace") {
+        await handleReplaceKey(keyId);
+      }
+    } finally {
+      setConfirmAction(null);
+      setConfirmActionLoading(false);
     }
   };
 
@@ -213,6 +225,8 @@ export default function SchoolsLicensing() {
       schoolId: defaultSchoolId,
       gradeLevel: "12",
       subjectId: defaultSubjectId,
+      allSubjects: false,
+      includeShortNotes: false,
       startYear: "2010",
       endYear: "2024",
       quantity: "40",
@@ -535,7 +549,19 @@ export default function SchoolsLicensing() {
                   batches.map((b) => (
                     <tr key={b.id} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5 font-medium text-slate-900">{b.school.name}</td>
-                      <td className="px-4 py-2.5 text-slate-700">Grade {b.gradeLevel} · {b.subject.name}</td>
+                      <td className="px-4 py-2.5 text-slate-700">
+                        <div>Grade {b.gradeLevel} · {b.subject?.name || "All subjects"}</div>
+                        <div className="mt-1 flex gap-1">
+                          {b.includeShortNotes && (
+                            <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">
+                              Short notes included
+                            </span>
+                          )}
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-500">
+                            One year from redemption
+                          </span>
+                        </div>
+                      </td>
                       <td className="px-4 py-2.5 tabular-nums text-slate-600">{b.startYear}–{b.endYear}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums font-medium">{b.quantity}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-[#0F4C81] font-semibold">{b.stats.redeemed}</td>
@@ -569,10 +595,15 @@ export default function SchoolsLicensing() {
           {/* Replaced Key Banner */}
           {replacedKeyBanner && (
             <div className="bg-[#edf4fa] border border-[#0F4C81]/25 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div>
-                <span className="font-bold text-[#0B3A63]">Replacement Key Ready: </span>
-                <span className="line-through text-gray-500 font-mono mr-2">{replacedKeyBanner.oldCode}</span>
-                <span className="font-mono font-extrabold text-[#0F4C81] bg-white px-2 py-0.5 rounded border border-[#0F4C81]/20">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-[#0B3A63]">Key replaced:</span>
+                <span className="inline-flex items-center gap-1.5 font-mono text-rose-700 bg-rose-50 px-2 py-1 rounded border border-rose-200">
+                  <span className="font-sans font-semibold">Deactivated:</span>
+                  <span className="line-through">{replacedKeyBanner.oldCode}</span>
+                </span>
+                <span className="text-gray-400" aria-hidden="true">→</span>
+                <span className="inline-flex items-center gap-1.5 font-mono font-extrabold text-emerald-800 bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
+                  <span className="font-sans font-semibold">Replacement:</span>
                   {replacedKeyBanner.newCode}
                 </span>
               </div>
@@ -654,10 +685,39 @@ export default function SchoolsLicensing() {
                     <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">No activation codes match your search.</td></tr>
                   ) : (
                     managedKeys.map((k) => (
-                      <tr key={k.id} className="hover:bg-gray-50">
-                        <td className="px-4 py-2.5 font-mono text-[11px] font-semibold text-gray-900">
+                      <tr
+                        key={k.id}
+                        className={`hover:bg-gray-50 ${
+                          replacedKeyBanner?.oldCode === k.code
+                            ? "bg-rose-50"
+                            : k.isRegenerated
+                              ? "bg-emerald-50"
+                              : ""
+                        }`}
+                      >
+                        <td className="px-4 py-2.5 font-mono text-[11px] font-semibold">
                           <div className="inline-flex items-center gap-1.5">
-                            <span>{k.code}</span>
+                            <span
+                              className={
+                                replacedKeyBanner?.oldCode === k.code
+                                  ? "text-rose-700 line-through"
+                                  : k.isRegenerated
+                                    ? "text-emerald-800"
+                                    : "text-gray-900"
+                              }
+                            >
+                              {k.code}
+                            </span>
+                            {replacedKeyBanner?.oldCode === k.code && (
+                              <span className="font-sans text-[9px] font-bold uppercase text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">
+                                Deactivated
+                              </span>
+                            )}
+                            {k.isRegenerated && (
+                              <span className="font-sans text-[9px] font-bold uppercase text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded">
+                                Regenerated
+                              </span>
+                            )}
                             <button type="button" onClick={() => handleCopyCode(k.code)} title="Copy code" className="text-gray-400 hover:text-[#0F4C81] cursor-pointer">
                               <Copy className="w-3 h-3" />
                             </button>
@@ -898,10 +958,33 @@ export default function SchoolsLicensing() {
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-slate-700 mb-1">Subject *</label>
-                  <select required value={genForm.subjectId} onChange={(e) => setGenForm({ ...genForm, subjectId: e.target.value })} className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs bg-white">
+                  <select required={!genForm.allSubjects} disabled={genForm.allSubjects} value={genForm.subjectId} onChange={(e) => setGenForm({ ...genForm, subjectId: e.target.value })} className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs bg-white disabled:bg-slate-100 disabled:text-slate-400">
                     {gradeSubjects.map((sub) => <option key={sub.id} value={sub.id}>{sub.name}</option>)}
                   </select>
                 </div>
+              </div>
+              <div className="space-y-2 rounded border border-slate-200 bg-slate-50 p-3">
+                <label className="flex items-start gap-2 text-[11px] text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={genForm.allSubjects}
+                    onChange={(e) => setGenForm({ ...genForm, allSubjects: e.target.checked })}
+                    className="mt-0.5 accent-[#0F4C81]"
+                  />
+                  <span>Unlock all subjects for this grade (including both Grade 12 streams).</span>
+                </label>
+                <label className="flex items-start gap-2 text-[11px] text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={genForm.includeShortNotes}
+                    onChange={(e) => setGenForm({ ...genForm, includeShortNotes: e.target.checked })}
+                    className="mt-0.5 accent-[#0F4C81]"
+                  />
+                  <span>Include short notes with this school license.</span>
+                </label>
+                <p className="pl-5 text-[10px] text-slate-500">
+                  Access expires one year after the student redeems the code.
+                </p>
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div>
@@ -918,7 +1001,7 @@ export default function SchoolsLicensing() {
                 </div>
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-slate-700 mb-1">Negotiated Price (ETB, optional)</label>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">Negotiated Price (ETB, one-time, optional)</label>
                 <input type="number" min="0" value={genForm.negotiatedPrice} onChange={(e) => setGenForm({ ...genForm, negotiatedPrice: e.target.value })} placeholder="e.g. 2500" className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs" />
               </div>
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -939,9 +1022,13 @@ export default function SchoolsLicensing() {
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  {inspectBatch.school.name} — Grade {inspectBatch.gradeLevel} {inspectBatch.subject.name} ({inspectBatch.startYear}–{inspectBatch.endYear})
+                  {inspectBatch.school.name} — Grade {inspectBatch.gradeLevel} {inspectBatch.subject?.name || "All subjects"} ({inspectBatch.startYear}–{inspectBatch.endYear})
                 </h3>
-                <p className="text-[11px] text-slate-500">{inspectBatch.keys.length} activation keys in batch</p>
+                <p className="text-[11px] text-slate-500">
+                  {inspectBatch.keys.length} activation keys ·{" "}
+                  {inspectBatch.includeShortNotes ? "Short notes included" : "Exams only"} ·
+                  {" "}one year from redemption
+                </p>
               </div>
               <button onClick={() => setInspectBatch(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="w-4 h-4" /></button>
             </div>
@@ -977,7 +1064,16 @@ export default function SchoolsLicensing() {
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {inspectedKeys.map((k) => (
                       <tr key={k.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-2 font-mono text-[11px] font-medium text-slate-900">{k.code}</td>
+                        <td className="px-4 py-2 font-mono text-[11px] font-medium text-slate-900">
+                          <span className="inline-flex items-center gap-1.5">
+                            {k.code}
+                            {k.isRegenerated && (
+                              <span className="font-sans text-[9px] font-bold uppercase text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded">
+                                Regenerated
+                              </span>
+                            )}
+                          </span>
+                        </td>
                         <td className="px-4 py-2"><StatusBadge status={k.status} /></td>
                         <td className="px-4 py-2 text-slate-700">
                           {k.redeemedByUser
@@ -1014,8 +1110,11 @@ export default function SchoolsLicensing() {
           message={confirmConfig.message}
           confirmLabel={confirmConfig.confirmLabel}
           variant={confirmConfig.variant}
+          loading={confirmActionLoading}
           onConfirm={handleConfirmAction}
-          onCancel={() => setConfirmAction(null)}
+          onCancel={() => {
+            if (!confirmActionLoading) setConfirmAction(null);
+          }}
         />
       )}
     </div>

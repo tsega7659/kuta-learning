@@ -1,6 +1,7 @@
 const STYLES = {
   FREE: "bg-[#edf4fa] text-[#0F4C81] border-[#0F4C81]/25",
   PAID: "bg-orange-50 text-[#d95314] border-orange-200",
+  PREVIEW: "bg-violet-50 text-violet-700 border-violet-200",
   ACTIVE: "bg-[#edf4fa] text-[#0F4C81] border-[#0F4C81]/25",
   INACTIVE: "bg-slate-100 text-slate-600 border-slate-200",
   SUSPENDED: "bg-rose-50 text-rose-700 border-rose-200",

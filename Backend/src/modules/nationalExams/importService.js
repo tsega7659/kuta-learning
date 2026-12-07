@@ -65,6 +65,7 @@ export const parseNationalExamCsv = async (buffer) => new Promise((resolve) => {
         const rowIssues = [];
         const parsed = nationalExamCsvRowSchema.safeParse(row);
         if (!parsed.success) {
+            validationErrors.push({ row: rowNumber, errors: formatZodIssues(parsed.error) });
             rowIssues.push(...formatZodIssues(parsed.error));
         }
 

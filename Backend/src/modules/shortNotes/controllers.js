@@ -1,4 +1,5 @@
 import { prisma } from "../../prisma.js";
+import { studentHasShortNotesAccess } from "../nationalExams/accessService.js";
 
 // Helper to determine student's effective grade and stream
 const getStudentContext = async (req) => {
@@ -16,6 +17,141 @@ const getStudentContext = async (req) => {
     }
 
     return { gradeLevel: gradeLevel || 12, stream: stream || "NATURAL" };
+};
+
+export const getShortNoteTopics = async (req, res) => {
+    try {
+        const subjectId = String(req.query.subjectId || "");
+        const gradeLevel = Number(req.query.gradeLevel);
+
+        if (!subjectId || !req.query.gradeLevel || !Number.isInteger(gradeLevel)) {
+            return res.status(400).json({
+                message: "subjectId and a valid gradeLevel are required",
+            });
+        }
+
+        const subject = await prisma.examSubject.findUnique({
+            where: { id: subjectId },
+            select: { id: true, name: true, gradeLevels: true },
+        });
+        if (!subject) return res.status(404).json({ message: "Subject not found" });
+        if (!subject.gradeLevels.includes(gradeLevel)) {
+            return res.status(400).json({
+                message: "This subject is not available for the selected grade",
+            });
+        }
+
+        const topics = await prisma.examTopic.findMany({
+            where: {
+                subjectId,
+                gradeLevel,
+                questions: { some: {} },
+            },
+            orderBy: { name: "asc" },
+            include: { _count: { select: { questions: true } } },
+        });
+
+        res.json({
+            subject,
+            gradeLevel,
+            topics: topics.map((topic) => ({
+                id: topic.id,
+                name: topic.name,
+                questionCount: topic._count.questions,
+            })),
+        });
+    } catch (err) {
+        console.error("Get short-note topics error:", err);
+        res.status(500).json({ message: "Failed to load aligned exam topics" });
+    }
+};
+
+export const getShortNoteRecommendations = async (req, res) => {
+    try {
+        const topicId = String(req.query.topicId || "");
+        if (!topicId) return res.status(400).json({ message: "topicId is required" });
+
+        const [profile, topic] = await Promise.all([
+            prisma.studentProfile.findUnique({
+                where: { userId: req.user.id },
+                select: { gradeLevel: true },
+            }),
+            prisma.examTopic.findUnique({
+                where: { id: topicId },
+                include: {
+                    subject: { select: { id: true, name: true, code: true } },
+                    _count: { select: { questions: true } },
+                },
+            }),
+        ]);
+        if (!topic || topic._count.questions === 0) {
+            return res.status(404).json({ message: "Aligned exam topic not found" });
+        }
+        if (!profile?.gradeLevel) {
+            return res.status(403).json({ message: "Complete your student profile first" });
+        }
+
+        const allowedGrades =
+            profile.gradeLevel === 12 ? [9, 10, 11, 12] : [profile.gradeLevel];
+        if (!allowedGrades.includes(topic.gradeLevel)) {
+            return res.status(403).json({
+                message: "This topic is not available for your grade",
+            });
+        }
+
+        const [canReadPremiumNotes, notes] = await Promise.all([
+            studentHasShortNotesAccess(
+                req.user.id,
+                topic.subjectId,
+                topic.gradeLevel
+            ),
+            prisma.shortNote.findMany({
+                where: {
+                    topicId,
+                    chapter: {
+                        subjectId: topic.subjectId,
+                        gradeLevel: topic.gradeLevel,
+                    },
+                },
+                orderBy: [{ chapter: { order: "asc" } }, { order: "asc" }],
+                include: {
+                    chapter: {
+                        select: {
+                            id: true,
+                            title: true,
+                            gradeLevel: true,
+                            isPremium: true,
+                        },
+                    },
+                },
+            }),
+        ]);
+
+        res.json({
+            topic: {
+                id: topic.id,
+                name: topic.name,
+                gradeLevel: topic.gradeLevel,
+                subject: topic.subject,
+            },
+            recommendations: notes.map((note) => ({
+                id: note.id,
+                title: note.title,
+                subtitle: note.subtitle,
+                description: note.description,
+                topicId: note.topicId,
+                isPremium: note.isPremium || note.chapter.isPremium,
+                isAccessible:
+                    canReadPremiumNotes ||
+                    (!note.isPremium && !note.chapter.isPremium),
+                format: note.pdfUrl ? "PDF" : "TEXT",
+                chapter: note.chapter,
+            })),
+        });
+    } catch (err) {
+        console.error("Get short-note recommendations error:", err);
+        res.status(500).json({ message: "Failed to load short-note recommendations" });
+    }
 };
 
 // ── GET /api/short-notes/subjects ─────────────────────────────────────────────
@@ -145,15 +281,15 @@ export const getSubjectNoteDetails = async (req, res) => {
                     take: 1
                 } : false,
                 notes: {
-                    orderBy: { order: "asc" }
+                    orderBy: { order: "asc" },
+                    include: { topic: { select: { id: true, name: true } } },
                 }
             }
         });
 
-        const studentProfile = req.user?.role === "STUDENT"
-            ? await prisma.studentProfile.findUnique({ where: { userId: studentId } })
-            : null;
-        const canReadPremiumNotes = req.user?.role !== "STUDENT" || Boolean(studentProfile?.isPremium);
+        const canReadPremiumNotes =
+            req.user?.role !== "STUDENT" ||
+            await studentHasShortNotesAccess(studentId, subjectId, selectedGrade);
 
         // Compute total chapter bundle download info
         const totalSizeMB = (chapters.length * 5.2).toFixed(1); // Approximate or calculate
@@ -168,7 +304,7 @@ export const getSubjectNoteDetails = async (req, res) => {
                 order: ch.order,
                 gradeLevel: ch.gradeLevel,
                 stream: ch.stream,
-                pdfUrl: ch.pdfUrl,
+                pdfUrl: canReadPremiumNotes || !ch.isPremium ? ch.pdfUrl : null,
                 fileSize: ch.fileSize || "4.5 MB",
                 isPremium: ch.isPremium,
                 isRead: prog?.isRead || false,
@@ -178,8 +314,16 @@ export const getSubjectNoteDetails = async (req, res) => {
                     title: note.title,
                     subtitle: note.subtitle,
                     description: note.description,
-                    content: canReadPremiumNotes || !note.isPremium ? note.content : null,
-                    pdfUrl: canReadPremiumNotes || !note.isPremium ? note.pdfUrl : null,
+                    topicId: note.topicId,
+                    topic: note.topic,
+                    content:
+                        canReadPremiumNotes || (!ch.isPremium && !note.isPremium)
+                            ? note.content
+                            : null,
+                    pdfUrl:
+                        canReadPremiumNotes || (!ch.isPremium && !note.isPremium)
+                            ? note.pdfUrl
+                            : null,
                     fileSize: note.fileSize,
                     order: note.order,
                     learningObjectives: note.learningObjectives,
@@ -229,7 +373,10 @@ export const getChapterDetail = async (req, res) => {
                     where: { studentId },
                     take: 1
                 } : false,
-                notes: { orderBy: { order: "asc" } }
+                notes: {
+                    orderBy: { order: "asc" },
+                    include: { topic: { select: { id: true, name: true } } },
+                }
             }
         });
 
@@ -237,16 +384,14 @@ export const getChapterDetail = async (req, res) => {
             return res.status(404).json({ message: "Chapter note not found" });
         }
 
-        const studentProfile = req.user?.role === "STUDENT"
-            ? await prisma.studentProfile.findUnique({ where: { userId: studentId } })
-            : null;
-        const canReadPremiumNotes = req.user?.role !== "STUDENT" || Boolean(studentProfile?.isPremium);
+        const canReadPremiumNotes =
+            req.user?.role !== "STUDENT" ||
+            await studentHasShortNotesAccess(studentId, chapter.subjectId, chapter.gradeLevel);
 
-        // Check premium status
         if (chapter.isPremium && !canReadPremiumNotes) {
             return res.status(403).json({
-                message: "This chapter note is for premium subscribers only.",
-                isPremiumRequired: true
+                message: "Purchase the short-notes add-on to access this chapter.",
+                isShortNotesPurchaseRequired: true
             });
         }
 
@@ -271,6 +416,8 @@ export const getChapterDetail = async (req, res) => {
                 title: note.title,
                 subtitle: note.subtitle,
                 description: note.description,
+                topicId: note.topicId,
+                topic: note.topic,
                 content: canReadPremiumNotes || !note.isPremium ? note.content : null,
                 pdfUrl: canReadPremiumNotes || !note.isPremium ? note.pdfUrl : null,
                 fileSize: note.fileSize,
@@ -346,7 +493,14 @@ export const downloadChapterPdf = async (req, res) => {
     try {
         const chapter = await prisma.noteChapter.findUnique({
             where: { id: chapterId },
-            select: { id: true, title: true, pdfUrl: true, isPremium: true }
+        select: {
+            id: true,
+            title: true,
+            pdfUrl: true,
+            isPremium: true,
+            subjectId: true,
+            gradeLevel: true,
+        }
         });
 
         if (!chapter) {
@@ -354,13 +508,15 @@ export const downloadChapterPdf = async (req, res) => {
         }
 
         if (chapter.isPremium) {
-            const studentProfile = await prisma.studentProfile.findUnique({
-                where: { userId: req.user.id }
-            });
-            if (!studentProfile?.isPremium) {
+            const canReadPremiumNotes = await studentHasShortNotesAccess(
+                req.user.id,
+                chapter.subjectId,
+                chapter.gradeLevel
+            );
+            if (!canReadPremiumNotes) {
                 return res.status(403).json({
-                    message: "Download is only available to premium subscribers.",
-                    isPremiumRequired: true
+                    message: "Purchase the short-notes add-on to download this chapter.",
+                    isShortNotesPurchaseRequired: true
                 });
             }
         }
@@ -387,6 +543,7 @@ export const createNoteChapter = async (req, res) => {
         gradeLevel,
         stream,
         title,
+        topicId,
         subtitle,
         description,
         order,
@@ -460,6 +617,7 @@ export const createShortNote = async (req, res) => {
     const { chapterId } = req.params;
     const {
         title,
+        topicId,
         subtitle,
         description,
         content,
@@ -473,6 +631,9 @@ export const createShortNote = async (req, res) => {
     if (!title?.trim()) {
         return res.status(400).json({ message: "A short-note title is required." });
     }
+    if (typeof topicId !== "string" || !topicId.trim()) {
+        return res.status(400).json({ message: "Select an aligned exam topic for this short note." });
+    }
     if (!content?.trim() && !pdfUrl) {
         return res.status(400).json({ message: "Add note text or upload a PDF." });
     }
@@ -480,10 +641,25 @@ export const createShortNote = async (req, res) => {
     try {
         const chapter = await prisma.noteChapter.findUnique({
             where: { id: chapterId },
-            select: { id: true }
+            select: { id: true, subjectId: true, gradeLevel: true }
         });
         if (!chapter) {
             return res.status(404).json({ message: "Chapter not found." });
+        }
+
+        const topic = await prisma.examTopic.findFirst({
+            where: {
+                id: topicId,
+                subjectId: chapter.subjectId,
+                gradeLevel: chapter.gradeLevel,
+                questions: { some: {} },
+            },
+            select: { id: true },
+        });
+        if (!topic) {
+            return res.status(400).json({
+                message: "Choose a topic aligned with questions for this subject and grade.",
+            });
         }
 
         const existing = await prisma.shortNote.aggregate({
@@ -494,6 +670,7 @@ export const createShortNote = async (req, res) => {
         const note = await prisma.shortNote.create({
             data: {
                 chapterId,
+                topicId,
                 title: title.trim(),
                 subtitle: subtitle?.trim() || null,
                 description: description?.trim() || null,
@@ -539,7 +716,10 @@ export const updateNoteChapter = async (req, res) => {
                 ...(stream !== undefined && { stream: stream || null }),
             },
             include: {
-                notes: { orderBy: { order: "asc" } },
+                notes: {
+                    orderBy: { order: "asc" },
+                    include: { topic: { select: { id: true, name: true } } },
+                },
             },
         });
         res.json(updated);
@@ -568,6 +748,7 @@ export const updateShortNote = async (req, res) => {
     const { noteId } = req.params;
     const {
         title,
+        topicId,
         subtitle,
         description,
         content,
@@ -582,9 +763,32 @@ export const updateShortNote = async (req, res) => {
     }
 
     try {
-        const existing = await prisma.shortNote.findUnique({ where: { id: noteId } });
+        const existing = await prisma.shortNote.findUnique({
+            where: { id: noteId },
+            include: { chapter: { select: { subjectId: true, gradeLevel: true } } },
+        });
         if (!existing) {
             return res.status(404).json({ message: "Short note not found." });
+        }
+
+        if (topicId !== undefined) {
+            if (typeof topicId !== "string" || !topicId.trim()) {
+                return res.status(400).json({ message: "Select an aligned exam topic for this short note." });
+            }
+            const topic = await prisma.examTopic.findFirst({
+                where: {
+                    id: topicId,
+                    subjectId: existing.chapter.subjectId,
+                    gradeLevel: existing.chapter.gradeLevel,
+                    questions: { some: {} },
+                },
+                select: { id: true },
+            });
+            if (!topic) {
+                return res.status(400).json({
+                    message: "Choose a topic aligned with questions for this subject and grade.",
+                });
+            }
         }
 
         const nextContent = content !== undefined ? (content?.trim() || null) : existing.content;
@@ -597,6 +801,7 @@ export const updateShortNote = async (req, res) => {
             where: { id: noteId },
             data: {
                 ...(title !== undefined && { title: title.trim() }),
+                ...(topicId !== undefined && { topicId }),
                 ...(subtitle !== undefined && { subtitle: subtitle?.trim() || null }),
                 ...(description !== undefined && { description: description?.trim() || null }),
                 ...(content !== undefined && { content: nextContent }),
@@ -605,6 +810,7 @@ export const updateShortNote = async (req, res) => {
                 ...(Array.isArray(learningObjectives) && { learningObjectives }),
                 ...(isPremium !== undefined && { isPremium: Boolean(isPremium) }),
             },
+            include: { topic: { select: { id: true, name: true } } },
         });
         res.json(updated);
     } catch (err) {

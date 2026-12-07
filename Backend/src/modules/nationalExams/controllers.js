@@ -1,5 +1,8 @@
 import { uploadBufferToCloudinary } from "../../services/cloudinaryService.js";
 import { prisma } from "../../prisma.js";
+import {
+    getExamAccessState,
+} from "./accessService.js";
 
 // Helper to determine student's effective grade and stream
 const getStudentContext = async (req) => {
@@ -32,31 +35,6 @@ const getAttemptTimeRemaining = (attempt, now = Date.now()) => {
         Math.floor((now - new Date(timerStartedAt).getTime()) / 1000)
     );
     return timeRemainingSeconds - elapsedSeconds;
-};
-
-const studentHasExamAccess = async (studentId, exam) => {
-    if (!exam?.isPremium) return true;
-    if (!studentId) return false;
-
-    const studentProfile = await prisma.studentProfile.findUnique({
-        where: { userId: studentId },
-        select: { isPremium: true },
-    });
-    if (studentProfile?.isPremium) return true;
-
-    const now = new Date();
-    const scopedAccess = await prisma.studentExamAccess.findFirst({
-        where: {
-            studentId,
-            gradeLevel: exam.gradeLevel,
-            subjectId: exam.subjectId,
-            startYear: { lte: exam.year },
-            endYear: { gte: exam.year },
-            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-        },
-        select: { id: true },
-    });
-    return Boolean(scopedAccess);
 };
 
 // ── GET /api/national-exams/subjects ──────────────────────────────────────────
@@ -327,8 +305,9 @@ export const getExamsBySubject = async (req, res) => {
             }
         });
 
-        const formattedExams = exams.map(exam => {
+        const formattedExams = await Promise.all(exams.map(async exam => {
             const latestAttempt = exam.attempts?.[0] || null;
+            const access = await getExamAccessState(studentId, exam);
             let userStatus = "NOT_STARTED";
             let actionLabel = "Start Exam";
 
@@ -352,7 +331,15 @@ export const getExamsBySubject = async (req, res) => {
                 durationMinutes: exam.durationMinutes,
                 passingScore: exam.passingScore,
                 totalQuestions: exam.questions.length,
-                isPremium: exam.isPremium,
+                isPremium: access.accessType !== "FREE",
+                accessType: access.accessType,
+                canAccess: access.fullAccess || access.accessType === "PREVIEW",
+                canPurchase:
+                    access.accessType !== "FREE" &&
+                    (!access.fullAccess || !access.includesShortNotes),
+                previewQuestionLimit: access.questionLimit,
+                perExamPrice: access.perExamPrice,
+                shortNotesPrice: access.shortNotesPrice,
                 badge: "Official Paper",
                 userStatus,
                 actionLabel,
@@ -366,7 +353,7 @@ export const getExamsBySubject = async (req, res) => {
                     submittedAt: latestAttempt.submittedAt,
                 } : null
             };
-        });
+        }));
 
         res.json({
             subject: {
@@ -383,6 +370,110 @@ export const getExamsBySubject = async (req, res) => {
     } catch (err) {
         console.error("Error in getExamsBySubject:", err);
         res.status(500).json({ message: "Server error", detail: err.message });
+    }
+};
+
+export const createExamPurchase = async (req, res) => {
+    const { examId } = req.params;
+    const studentId = req.user.id;
+    const includesShortNotes = req.body?.includesShortNotes ?? false;
+
+    try {
+        if (typeof includesShortNotes !== "boolean") {
+            return res.status(400).json({ message: "includesShortNotes must be a boolean" });
+        }
+        const exam = await prisma.nationalExam.findUnique({ where: { id: examId } });
+        if (!exam) return res.status(404).json({ message: "National exam not found" });
+
+        const access = await getExamAccessState(studentId, exam);
+        if (access.accessType === "FREE") {
+            return res.status(400).json({ message: "Free exams do not require a purchase" });
+        }
+        if (access.includesShortNotes && includesShortNotes) {
+            return res.status(409).json({ message: "Short notes are already included in your access" });
+        }
+        if (access.fullAccess && !includesShortNotes) {
+            return res.status(409).json({ message: "You already have access to this exam" });
+        }
+
+        const existingPending = await prisma.studentExamPurchase.findFirst({
+            where: {
+                studentId,
+                examId,
+                status: "PENDING",
+                includesShortNotes,
+            },
+            select: { id: true },
+        });
+        if (existingPending) {
+            return res.status(409).json({
+                message: "A matching purchase is already pending",
+                purchaseId: existingPending.id,
+            });
+        }
+
+        if (includesShortNotes && !Number.isFinite(access.shortNotesPrice)) {
+            return res.status(409).json({ message: "Short notes pricing is not configured for this exam" });
+        }
+        if (!access.fullAccess && !Number.isFinite(access.perExamPrice)) {
+            return res.status(409).json({ message: "Exam pricing is not configured for this exam" });
+        }
+
+        const amount =
+            (access.fullAccess ? 0 : access.perExamPrice) +
+            (includesShortNotes ? access.shortNotesPrice : 0);
+        const purchase = await prisma.studentExamPurchase.create({
+            data: {
+                studentId,
+                examId,
+                includesShortNotes,
+                amount,
+            },
+            include: {
+                exam: {
+                    select: {
+                        id: true,
+                        title: true,
+                        year: true,
+                        gradeLevel: true,
+                        subject: { select: { id: true, name: true } },
+                    },
+                },
+            },
+        });
+
+        res.status(201).json({
+            message: "Purchase request created; access is granted after payment is confirmed",
+            purchase,
+            paymentRequired: true,
+        });
+    } catch (err) {
+        console.error("Create exam purchase error:", err);
+        res.status(500).json({ message: "Failed to create exam purchase" });
+    }
+};
+
+export const getStudentExamPurchases = async (req, res) => {
+    try {
+        const purchases = await prisma.studentExamPurchase.findMany({
+            where: { studentId: req.user.id },
+            orderBy: { createdAt: "desc" },
+            include: {
+                exam: {
+                    select: {
+                        id: true,
+                        title: true,
+                        year: true,
+                        gradeLevel: true,
+                        subject: { select: { id: true, name: true } },
+                    },
+                },
+            },
+        });
+        res.json({ purchases });
+    } catch (err) {
+        console.error("Get student exam purchases error:", err);
+        res.status(500).json({ message: "Failed to load exam purchases" });
     }
 };
 
@@ -413,11 +504,14 @@ export const startExamAttempt = async (req, res) => {
             return res.status(404).json({ message: "National exam not found" });
         }
 
-        // Check Premium / Scoped Activation Key Access
-        if (!(await studentHasExamAccess(studentId, exam))) {
+        const access = await getExamAccessState(studentId, exam);
+        if (!access.fullAccess && access.accessType !== "PREVIEW") {
             return res.status(403).json({
-                message: "This national exam requires Premium or an Activation Key.",
-                isPremiumRequired: true
+                message: "Purchase this exam to continue.",
+                isPurchaseRequired: true,
+                accessType: access.accessType,
+                perExamPrice: access.perExamPrice,
+                shortNotesPrice: access.shortNotesPrice,
             });
         }
 
@@ -455,13 +549,20 @@ export const startExamAttempt = async (req, res) => {
             });
         }
 
+        if (attempt?.status === "SUBMITTED" && attempt.questionLimit && access.fullAccess) {
+            attempt = null;
+        }
+
         if (!attempt) {
             attempt = await prisma.nationalExamAttempt.create({
                 data: {
                     studentId,
                     examId,
                     status: "IN_PROGRESS",
-                    maxScore: exam.questions.length,
+                    maxScore: access.questionLimit
+                        ? Math.min(exam.questions.length, access.questionLimit)
+                        : exam.questions.length,
+                    questionLimit: access.questionLimit,
                     timeRemainingSeconds: exam.durationMinutes * 60,
                     startedAt: new Date(),
                     lastResumedAt: new Date(),
@@ -470,10 +571,17 @@ export const startExamAttempt = async (req, res) => {
             });
         }
 
+        const questionLimit = attempt.questionLimit ?? access.questionLimit;
+        const questions = questionLimit
+            ? exam.questions.slice(0, questionLimit)
+            : exam.questions;
+
         res.json({
             attemptId: attempt.id,
             status: attempt.status,
             timeRemainingSeconds: Math.max(0, getAttemptTimeRemaining(attempt)),
+            isPreview: Boolean(questionLimit),
+            questionLimit,
             exam: {
                 id: exam.id,
                 title: exam.title,
@@ -483,9 +591,9 @@ export const startExamAttempt = async (req, res) => {
                 durationMinutes: exam.durationMinutes,
                 passingScore: exam.passingScore,
                 subject: exam.subject,
-                totalQuestions: exam.questions.length,
+                totalQuestions: questions.length,
             },
-            questions: exam.questions,
+            questions,
             savedAnswers: attempt.answers || [],
         });
     } catch (err) {
@@ -520,10 +628,14 @@ export const retakeExamAttempt = async (req, res) => {
             return res.status(404).json({ message: "National exam not found" });
         }
 
-        if (!(await studentHasExamAccess(studentId, exam))) {
+        const access = await getExamAccessState(studentId, exam);
+        if (!access.fullAccess && access.accessType !== "PREVIEW") {
             return res.status(403).json({
-                message: "This national exam requires Premium or an Activation Key.",
-                isPremiumRequired: true
+                message: "Purchase this exam to continue.",
+                isPurchaseRequired: true,
+                accessType: access.accessType,
+                perExamPrice: access.perExamPrice,
+                shortNotesPrice: access.shortNotesPrice,
             });
         }
 
@@ -554,7 +666,10 @@ export const retakeExamAttempt = async (req, res) => {
                 studentId,
                 examId,
                 status: "IN_PROGRESS",
-                maxScore: exam.questions.length,
+                maxScore: access.questionLimit
+                    ? Math.min(exam.questions.length, access.questionLimit)
+                    : exam.questions.length,
+                questionLimit: access.questionLimit,
                 timeRemainingSeconds: exam.durationMinutes * 60,
                 startedAt: now,
                 lastResumedAt: now
@@ -565,6 +680,8 @@ export const retakeExamAttempt = async (req, res) => {
             attemptId: attempt.id,
             status: attempt.status,
             timeRemainingSeconds: attempt.timeRemainingSeconds,
+            isPreview: Boolean(access.questionLimit),
+            questionLimit: access.questionLimit,
             exam: {
                 id: exam.id,
                 title: exam.title,
@@ -574,9 +691,13 @@ export const retakeExamAttempt = async (req, res) => {
                 durationMinutes: exam.durationMinutes,
                 passingScore: exam.passingScore,
                 subject: exam.subject,
-                totalQuestions: exam.questions.length,
+                totalQuestions: access.questionLimit
+                    ? Math.min(exam.questions.length, access.questionLimit)
+                    : exam.questions.length,
             },
-            questions: exam.questions,
+            questions: access.questionLimit
+                ? exam.questions.slice(0, access.questionLimit)
+                : exam.questions,
             savedAnswers: [],
         });
     } catch (err) {
@@ -593,7 +714,17 @@ export const pauseExamAttempt = async (req, res) => {
     try {
         const attempt = await prisma.nationalExamAttempt.findUnique({
             where: { id: attemptId },
-            include: { exam: { select: { durationMinutes: true } } }
+            include: {
+                exam: {
+                    select: {
+                        durationMinutes: true,
+                        questions: {
+                            orderBy: { order: "asc" },
+                            select: { id: true },
+                        },
+                    },
+                },
+            }
         });
 
         if (!attempt || attempt.studentId !== studentId) {
@@ -729,6 +860,16 @@ export const saveExamProgress = async (req, res) => {
         // Bulk upsert answers efficiently instead of sequential query loop
         if (Array.isArray(answers) && answers.length > 0) {
             const validAnswers = answers.filter(a => a && a.questionId);
+            const permittedQuestionIds = new Set(
+                attempt.questionLimit
+                    ? attempt.exam.questions.slice(0, attempt.questionLimit).map((question) => question.id)
+                    : attempt.exam.questions.map((question) => question.id)
+            );
+            if (validAnswers.some((answer) => !permittedQuestionIds.has(answer.questionId))) {
+                return res.status(400).json({
+                    message: "Answers include questions outside this exam attempt",
+                });
+            }
             if (validAnswers.length > 0) {
                 const questionIds = validAnswers.map(a => a.questionId);
                 await prisma.$transaction([
@@ -804,7 +945,9 @@ export const submitExamAttempt = async (req, res) => {
             });
         }
 
-        const questions = attempt.exam.questions;
+        const questions = attempt.questionLimit
+            ? attempt.exam.questions.slice(0, attempt.questionLimit)
+            : attempt.exam.questions;
         if (!questions || questions.length === 0) {
             return res.status(400).json({ message: "Cannot submit an exam with no questions" });
         }
@@ -921,6 +1064,8 @@ export const submitExamAttempt = async (req, res) => {
             incorrectAnswers,
             passingScore: attempt.exam.passingScore,
             passed,
+            previewComplete: Boolean(attempt.questionLimit),
+            purchaseRequired: Boolean(attempt.questionLimit),
         });
     } catch (err) {
         console.error("Error in submitExamAttempt:", err);
@@ -963,7 +1108,10 @@ export const getExamAttemptResult = async (req, res) => {
 
         const answerMap = new Map(attempt.answers.map(a => [a.questionId, a]));
 
-        const questionsReview = attempt.exam.questions.map(q => {
+        const attemptedQuestions = attempt.questionLimit
+            ? attempt.exam.questions.slice(0, attempt.questionLimit)
+            : attempt.exam.questions;
+        const questionsReview = attemptedQuestions.map(q => {
             const userAns = answerMap.get(q.id);
             const correctOpt = q.options.find(o => o.isCorrect);
             const chosenOpt = q.options.find(o => o.id === userAns?.selectedOptionId);
@@ -1008,6 +1156,7 @@ export const getExamAttemptResult = async (req, res) => {
             incorrectAnswers: attempt.incorrectAnswers,
             accuracyPercentage: attempt.accuracyPercentage,
             passed: attempt.passed,
+            isPreview: Boolean(attempt.questionLimit),
             startedAt: attempt.startedAt,
             submittedAt: attempt.submittedAt,
             exam: {

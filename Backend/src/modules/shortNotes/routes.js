@@ -1,5 +1,7 @@
 import { Router } from "express";
 import {
+    getShortNoteTopics,
+    getShortNoteRecommendations,
     getShortNotesSubjects,
     getSubjectNoteDetails,
     getChapterDetail,
@@ -16,6 +18,14 @@ import { authenticateToken } from "../../middlewares/authenticateToken.js";
 import { requireRole } from "../../middlewares/requireRole.js";
 
 const router = Router();
+
+router.get("/topics", authenticateToken, requireRole(["CONTENT_MANAGER"]), getShortNoteTopics);
+router.get(
+    "/recommendations",
+    authenticateToken,
+    requireRole(["STUDENT"]),
+    getShortNoteRecommendations
+);
 
 // Student routes
 router.get("/subjects", authenticateToken, getShortNotesSubjects);

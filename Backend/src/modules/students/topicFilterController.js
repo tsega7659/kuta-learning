@@ -1,18 +1,5 @@
 import { prisma } from "../../prisma.js";
-
-const hasExamAccess = (exam, isGlobalPremium, accesses) => {
-    if (!exam.isPremium) return true;
-    if (isGlobalPremium) return true;
-    const now = new Date();
-    return accesses.some(
-        (a) =>
-            a.gradeLevel === exam.gradeLevel &&
-            a.subjectId === exam.subjectId &&
-            exam.year >= a.startYear &&
-            exam.year <= a.endYear &&
-            (!a.expiresAt || new Date(a.expiresAt) > now)
-    );
-};
+import { getExamAccessState } from "../nationalExams/accessService.js";
 
 // ── GET /api/student/subjects/:subjectId/topics ───────────────────────────────
 export const getStudentSubjectTopics = async (req, res) => {
@@ -86,15 +73,7 @@ export const getStudentFilteredQuestions = async (req, res) => {
             return res.status(400).json({ message: "Provide at least topicId or year" });
         }
 
-        const [profile, accesses, questions] = await Promise.all([
-            prisma.studentProfile.findUnique({
-                where: { userId: studentId },
-                select: { isPremium: true },
-            }),
-            prisma.studentExamAccess.findMany({
-                where: { studentId, subjectId },
-            }),
-            prisma.examQuestion.findMany({
+        const questions = await prisma.examQuestion.findMany({
                 where: {
                     ...(topicId ? { topicId } : {}),
                     exam: {
@@ -127,17 +106,35 @@ export const getStudentFilteredQuestions = async (req, res) => {
                         },
                     },
                 },
-            }),
-        ]);
+            });
 
-        const isGlobalPremium = Boolean(profile?.isPremium);
         const lockedExamIds = new Set();
+        const accessByExam = new Map();
 
-        const accessibleQuestions = questions.filter((q) => {
-            const allowed = hasExamAccess(q.exam, isGlobalPremium, accesses);
-            if (!allowed) lockedExamIds.add(q.exam.id);
-            return allowed;
-        });
+        const accessResults = await Promise.all(
+            questions.map(async (question) => {
+                if (!accessByExam.has(question.exam.id)) {
+                    accessByExam.set(
+                        question.exam.id,
+                        getExamAccessState(studentId, question.exam)
+                    );
+                }
+                const access = await accessByExam.get(question.exam.id);
+                return {
+                    question,
+                    allowed:
+                        access.fullAccess ||
+                        (access.accessType === "PREVIEW" && question.order <= access.questionLimit),
+                };
+            })
+        );
+
+        const accessibleQuestions = accessResults
+            .filter(({ question, allowed }) => {
+                if (!allowed) lockedExamIds.add(question.exam.id);
+                return allowed;
+            })
+            .map(({ question }) => question);
 
         res.json({
             filters: { gradeLevel, subjectId, topicId: topicId || null, year },

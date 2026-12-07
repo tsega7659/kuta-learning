@@ -1,11 +1,11 @@
 import { AlertTriangle, X } from "lucide-react";
 
 export default function ConfirmModal({
-  open,
+  open = true,
   title,
   message,
   confirmLabel = "Confirm",
-  danger = true,
+  variant = "danger",
   loading = false,
   onConfirm,
   onCancel,
@@ -18,13 +18,14 @@ export default function ConfirmModal({
         <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <AlertTriangle
-              className={`w-4 h-4 ${danger ? "text-rose-600" : "text-[#f26522]"}`}
+              className={`w-4 h-4 ${variant === "danger" ? "text-rose-600" : "text-[#f26522]"}`}
             />
             <h3 className="text-sm font-bold text-[#0B3A63]">{title}</h3>
           </div>
           <button
             type="button"
             onClick={onCancel}
+            disabled={loading}
             className="text-gray-400 hover:text-gray-600 cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -45,7 +46,7 @@ export default function ConfirmModal({
             onClick={onConfirm}
             disabled={loading}
             className={`px-3 py-1.5 text-xs font-semibold text-white rounded disabled:opacity-60 cursor-pointer ${
-              danger
+              variant === "danger"
                 ? "bg-rose-600 hover:bg-rose-700"
                 : "bg-[#f26522] hover:bg-[#d95314]"
             }`}

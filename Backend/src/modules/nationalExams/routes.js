@@ -4,6 +4,8 @@ import {
     getExamSubjects,
     getDashboardExamSimulator,
     getExamsBySubject,
+    createExamPurchase,
+    getStudentExamPurchases,
     startExamAttempt,
     retakeExamAttempt,
     pauseExamAttempt,
@@ -42,6 +44,8 @@ const upload = multer({
 router.get("/subjects", authenticateToken, getExamSubjects);
 router.get("/dashboard", authenticateToken, getDashboardExamSimulator);
 router.get("/subjects/:subjectId/exams", authenticateToken, getExamsBySubject);
+router.get("/purchases", authenticateToken, requireRole(["STUDENT"]), getStudentExamPurchases);
+router.post("/:examId/purchases", authenticateToken, requireRole(["STUDENT"]), createExamPurchase);
 
 // Exam taking & attempts
 router.post("/:examId/start", authenticateToken, startExamAttempt);

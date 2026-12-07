@@ -45,9 +45,11 @@ export default function AdminShortNotes() {
     const [subjects, setSubjects] = useState([]);
     const [subjectId, setSubjectId] = useState('');
     const [chapters, setChapters] = useState([]);
+    const [examTopics, setExamTopics] = useState([]);
     const [chapterId, setChapterId] = useState('');
     const [loadingSubjects, setLoadingSubjects] = useState(true);
     const [loadingChapters, setLoadingChapters] = useState(false);
+    const [loadingExamTopics, setLoadingExamTopics] = useState(false);
 
     const [showSubjectForm, setShowSubjectForm] = useState(false);
     const [showChapterForm, setShowChapterForm] = useState(false);
@@ -58,6 +60,7 @@ export default function AdminShortNotes() {
     const [chapterDescription, setChapterDescription] = useState('');
 
     const [noteTitle, setNoteTitle] = useState('');
+    const [noteTopicId, setNoteTopicId] = useState('');
     const [noteSubtitle, setNoteSubtitle] = useState('');
     const [noteDescription, setNoteDescription] = useState('');
     const [contentBlocks, setContentBlocks] = useState([makeBlock('paragraph')]);
@@ -104,6 +107,7 @@ export default function AdminShortNotes() {
                         ? currentId
                         : availableSubjects[0]?.id || ''
                 ));
+                setLoadingExamTopics(availableSubjects.length > 0);
                 setChapters([]);
                 setChapterId('');
                 setLoadingChapters(availableSubjects.length > 0);
@@ -114,6 +118,9 @@ export default function AdminShortNotes() {
                 setSubjectId('');
                 setChapters([]);
                 setChapterId('');
+                setExamTopics([]);
+                setNoteTopicId('');
+                setLoadingExamTopics(false);
                 setLoadingChapters(false);
                 setError(getErrorMessage(requestError, 'Could not load subjects.'));
             })
@@ -162,12 +169,45 @@ export default function AdminShortNotes() {
         };
     }, [curriculumGradeForApi, programGrade, selectedCurriculumGrade, selectedSubject, stream, subjectId]);
 
+    useEffect(() => {
+        if (!subjectId) return undefined;
+
+        let current = true;
+        api.get('/short-notes/topics', {
+            params: { subjectId, gradeLevel: selectedCurriculumGrade },
+        })
+            .then(({ data }) => {
+                if (!current) return;
+                const topics = data.topics || [];
+                setExamTopics(topics);
+                setNoteTopicId((currentTopicId) => (
+                    topics.some((topic) => topic.id === currentTopicId) ? currentTopicId : ''
+                ));
+            })
+            .catch((requestError) => {
+                if (!current) return;
+                setExamTopics([]);
+                setNoteTopicId('');
+                setError(getErrorMessage(requestError, 'Could not load aligned exam topics.'));
+            })
+            .finally(() => {
+                if (current) setLoadingExamTopics(false);
+            });
+
+        return () => {
+            current = false;
+        };
+    }, [selectedCurriculumGrade, subjectId]);
+
     const changeProgramGrade = (event) => {
         const nextGrade = Number(event.target.value);
         setProgramGrade(nextGrade);
         setCurriculumGrade(nextGrade === 12 ? 9 : nextGrade);
         setSubjects([]);
         setSubjectId('');
+        setExamTopics([]);
+        setNoteTopicId('');
+        setLoadingExamTopics(false);
         setChapters([]);
         setChapterId('');
         setShowChapterForm(false);
@@ -182,6 +222,9 @@ export default function AdminShortNotes() {
         setStream(event.target.value);
         setSubjects([]);
         setSubjectId('');
+        setExamTopics([]);
+        setNoteTopicId('');
+        setLoadingExamTopics(false);
         setChapters([]);
         setChapterId('');
         setShowChapterForm(false);
@@ -194,6 +237,9 @@ export default function AdminShortNotes() {
 
     const changeCurriculumGrade = (event) => {
         setCurriculumGrade(Number(event.target.value));
+        setExamTopics([]);
+        setNoteTopicId('');
+        setLoadingExamTopics(Boolean(subjectId));
         setChapters([]);
         setChapterId('');
         setShowChapterForm(false);
@@ -205,6 +251,9 @@ export default function AdminShortNotes() {
 
     const changeSubject = (event) => {
         setSubjectId(event.target.value);
+        setExamTopics([]);
+        setNoteTopicId('');
+        setLoadingExamTopics(Boolean(event.target.value));
         setChapters([]);
         setChapterId('');
         setShowChapterForm(false);
@@ -326,6 +375,9 @@ export default function AdminShortNotes() {
                 totalChapters: 0,
             }].sort((a, b) => a.name.localeCompare(b.name)));
             setSubjectId(data.id);
+            setExamTopics([]);
+            setNoteTopicId('');
+            setLoadingExamTopics(true);
             setChapters([]);
             setChapterId('');
             setSubjectName('');
@@ -437,6 +489,7 @@ export default function AdminShortNotes() {
         setNoteMode('text');
         setPreviewNoteText(false);
         setNoteTitle('');
+        setNoteTopicId('');
         setNoteSubtitle('');
         setNoteDescription('');
         setContentBlocks([makeBlock('paragraph')]);
@@ -458,6 +511,7 @@ export default function AdminShortNotes() {
         setNoteMode(isPdfOnly ? 'pdf' : 'text');
         setPreviewNoteText(false);
         setNoteTitle(note.title || '');
+        setNoteTopicId(note.topicId || note.topic?.id || '');
         setNoteSubtitle(note.subtitle || '');
         setNoteDescription(note.description || '');
         setContentBlocks(parseContentToBlocks(note.content || ''));
@@ -482,6 +536,14 @@ export default function AdminShortNotes() {
         }
         if (!noteTitle.trim()) {
             setModalError('Enter a short-note title.');
+            return;
+        }
+        if (!noteTopicId || !examTopics.some((topic) => topic.id === noteTopicId)) {
+            setModalError(
+                examTopics.length > 0
+                    ? 'Select an aligned exam topic for this short note.'
+                    : 'No aligned topics are available for this subject and grade. Ask a super admin to align topics with exam questions.'
+            );
             return;
         }
 
@@ -523,6 +585,7 @@ export default function AdminShortNotes() {
 
             const payload = {
                 title: noteTitle.trim(),
+                topicId: noteTopicId,
                 subtitle: noteSubtitle.trim() || null,
                 description: noteDescription.trim() || null,
                 content: noteMode === 'text' ? serializedContent : null,
@@ -555,6 +618,7 @@ export default function AdminShortNotes() {
 
             setEditingNote(null);
             setNoteTitle('');
+            setNoteTopicId('');
             setNoteSubtitle('');
             setNoteDescription('');
             setContentBlocks([makeBlock('paragraph')]);
@@ -893,6 +957,9 @@ export default function AdminShortNotes() {
                                             <span className="rounded bg-[#edf4fa] px-2 py-0.5 text-[10px] font-black uppercase text-[#0F4C81]">
                                                 {note.pdfUrl ? 'PDF' : 'Text'}
                                             </span>
+                                            <span className="rounded bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+                                                {note.topic?.name || examTopics.find((topic) => topic.id === note.topicId)?.name || 'Topic unassigned'}
+                                            </span>
                                             {note.isPremium && (
                                                 <span className="rounded bg-orange-50 border border-orange-200 px-2 py-0.5 text-[10px] font-black uppercase text-[#d95314]">
                                                     Premium
@@ -993,6 +1060,32 @@ export default function AdminShortNotes() {
                                         className="mt-2 w-full rounded-xl border border-gray-200 px-3 py-3 font-normal text-gray-800 focus:border-[#0F4C81] focus:outline-none"
                                         placeholder="e.g. Worked examples"
                                     />
+                                </label>
+                                <label className="block text-sm font-bold text-gray-600">
+                                    Aligned exam topic *
+                                    <select
+                                        value={noteTopicId}
+                                        onChange={(event) => setNoteTopicId(event.target.value)}
+                                        required
+                                        disabled={loadingExamTopics || examTopics.length === 0}
+                                        className="mt-2 w-full rounded-xl border border-gray-200 bg-white px-3 py-3 font-normal text-gray-800 focus:border-[#0F4C81] focus:outline-none disabled:bg-gray-100"
+                                    >
+                                        <option value="">
+                                            {loadingExamTopics
+                                                ? 'Loading aligned topics...'
+                                                : examTopics.length > 0
+                                                    ? 'Select an exam topic'
+                                                    : 'No aligned topics available'}
+                                        </option>
+                                        {examTopics.map((topic) => (
+                                            <option key={topic.id} value={topic.id}>
+                                                {topic.name} ({topic.questionCount} questions)
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <span className="mt-1 block text-xs font-normal text-gray-500">
+                                        Topics are managed by the super admin and linked to exam questions.
+                                    </span>
                                 </label>
                                 <label className="block text-sm font-bold text-gray-600">
                                     Subtitle <span className="font-normal text-gray-400">(optional)</span>

@@ -41,9 +41,27 @@ export const redeemActivationKey = async (req, res) => {
                 };
             }
 
+            const subjects = key.batch.allSubjects
+                ? await tx.examSubject.findMany({
+                      where: { gradeLevels: { has: key.batch.gradeLevel } },
+                      select: { id: true, name: true, code: true },
+                  })
+                : key.batch.subject
+                  ? [key.batch.subject]
+                  : [];
+
+            if (subjects.length === 0) {
+                return {
+                    errorStatus: 409,
+                    errorMessage: "This activation key has no subjects assigned",
+                };
+            }
+
             const now = new Date();
-            const updatedKey = await tx.activationKey.update({
-                where: { id: key.id },
+            const expiresAt = new Date(now);
+            expiresAt.setFullYear(expiresAt.getFullYear() + 1);
+            const redemption = await tx.activationKey.updateMany({
+                where: { id: key.id, status: "UNUSED" },
                 data: {
                     status: "REDEEMED",
                     redeemedByUserId: studentId,
@@ -51,32 +69,49 @@ export const redeemActivationKey = async (req, res) => {
                 },
             });
 
-            const access = await tx.studentExamAccess.create({
-                data: {
-                    studentId,
-                    gradeLevel: key.batch.gradeLevel,
-                    subjectId: key.batch.subjectId,
-                    startYear: key.batch.startYear,
-                    endYear: key.batch.endYear,
-                    source: "ACTIVATION_KEY",
-                    activationKeyId: key.id,
-                    expiresAt: null,
-                },
-                include: {
-                    subject: { select: { id: true, name: true, code: true } },
-                },
-            });
+            if (redemption.count !== 1) {
+                return {
+                    errorStatus: 409,
+                    errorMessage: "This activation key has already been redeemed",
+                };
+            }
 
-            return { updatedKey, access, school: key.batch.school };
+            const accessRows = subjects.map((subject) => ({
+                studentId,
+                gradeLevel: key.batch.gradeLevel,
+                subjectId: subject.id,
+                startYear: key.batch.startYear,
+                endYear: key.batch.endYear,
+                includeShortNotes: key.batch.includeShortNotes,
+                source: "ACTIVATION_KEY",
+                activationKeyId: key.id,
+                expiresAt,
+            }));
+            await tx.studentExamAccess.createMany({ data: accessRows });
+
+            return {
+                updatedKey: { redeemedAt: now },
+                accesses: accessRows.map((access, index) => ({
+                    ...access,
+                    subject: subjects[index],
+                })),
+                school: key.batch.school,
+            };
         });
 
         if (result.errorStatus) {
             return res.status(result.errorStatus).json({ message: result.errorMessage });
         }
 
+        const firstAccess = result.accesses[0];
         res.json({
-            message: `Access unlocked for Grade ${result.access.gradeLevel} ${result.access.subject.name} (${result.access.startYear}–${result.access.endYear})`,
-            access: result.access,
+            message: `Access unlocked for Grade ${firstAccess.gradeLevel} ${
+                result.accesses.length > 1
+                    ? `${result.accesses.length} subjects`
+                    : firstAccess.subject.name
+            } (${firstAccess.startYear}–${firstAccess.endYear})`,
+            accesses: result.accesses,
+            access: firstAccess,
             school: result.school,
             redeemedAt: result.updatedKey.redeemedAt,
         });
