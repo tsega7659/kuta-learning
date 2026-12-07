@@ -1,4 +1,8 @@
 import { prisma } from "../../prisma.js";
+import {
+    deleteLocalFiles,
+    extractUploadUrlsFromText,
+} from "../../services/localStorageService.js";
 import { studentHasShortNotesAccess } from "../nationalExams/accessService.js";
 
 // Helper to determine student's effective grade and stream
@@ -521,15 +525,11 @@ export const downloadChapterPdf = async (req, res) => {
             }
         }
 
-        // Return download URL or redirect
         if (chapter.pdfUrl) {
             return res.json({ downloadUrl: chapter.pdfUrl, filename: `${chapter.title}.pdf` });
         }
 
-        res.json({
-            downloadUrl: `/uploads/notes/${chapter.id}.pdf`,
-            filename: `${chapter.title}.pdf`
-        });
+        return res.status(404).json({ message: "No PDF attached to this chapter." });
     } catch (err) {
         console.error("Error in downloadChapterPdf:", err);
         res.status(500).json({ message: "Server error", detail: err.message });
@@ -732,11 +732,23 @@ export const updateNoteChapter = async (req, res) => {
 export const deleteNoteChapter = async (req, res) => {
     const { chapterId } = req.params;
     try {
-        const existing = await prisma.noteChapter.findUnique({ where: { id: chapterId } });
+        const existing = await prisma.noteChapter.findUnique({
+            where: { id: chapterId },
+            include: { notes: { select: { pdfUrl: true, content: true } } },
+        });
         if (!existing) {
             return res.status(404).json({ message: "Chapter not found." });
         }
+
+        const filesToDelete = [
+            existing.pdfUrl,
+            ...extractUploadUrlsFromText(existing.content),
+            ...existing.notes.flatMap((n) => [n.pdfUrl, ...extractUploadUrlsFromText(n.content)]),
+        ];
+
         await prisma.noteChapter.delete({ where: { id: chapterId } });
+        await deleteLocalFiles(filesToDelete);
+
         res.json({ message: "Chapter deleted successfully." });
     } catch (err) {
         console.error("Error in deleteNoteChapter:", err);
@@ -812,6 +824,19 @@ export const updateShortNote = async (req, res) => {
             },
             include: { topic: { select: { id: true, name: true } } },
         });
+
+        const filesToDelete = [];
+        if (existing.pdfUrl && updated.pdfUrl !== existing.pdfUrl) {
+            filesToDelete.push(existing.pdfUrl);
+        }
+        if (content !== undefined) {
+            const newInlineSet = new Set(extractUploadUrlsFromText(updated.content));
+            for (const oldUrl of extractUploadUrlsFromText(existing.content)) {
+                if (!newInlineSet.has(oldUrl)) filesToDelete.push(oldUrl);
+            }
+        }
+        await deleteLocalFiles(filesToDelete);
+
         res.json(updated);
     } catch (err) {
         console.error("Error in updateShortNote:", err);
@@ -826,7 +851,15 @@ export const deleteShortNote = async (req, res) => {
         if (!existing) {
             return res.status(404).json({ message: "Short note not found." });
         }
+
+        const filesToDelete = [
+            existing.pdfUrl,
+            ...extractUploadUrlsFromText(existing.content),
+        ];
+
         await prisma.shortNote.delete({ where: { id: noteId } });
+        await deleteLocalFiles(filesToDelete);
+
         res.json({ message: "Short note deleted successfully." });
     } catch (err) {
         console.error("Error in deleteShortNote:", err);

@@ -1,4 +1,8 @@
-import { uploadBufferToCloudinary } from "../../services/cloudinaryService.js";
+import {
+    saveBufferToLocalDisk,
+    deleteLocalFiles,
+    extractUploadUrlsFromText,
+} from "../../services/localStorageService.js";
 import { prisma } from "../../prisma.js";
 import {
     getExamAccessState,
@@ -1331,7 +1335,49 @@ export const updateExamSubject = async (req, res) => {
 export const deleteExamSubject = async (req, res) => {
     const { id } = req.params;
     try {
+        const subject = await prisma.examSubject.findUnique({
+            where: { id },
+            include: {
+                exams: {
+                    include: {
+                        questions: {
+                            include: { options: { select: { imageUrl: true } } },
+                        },
+                    },
+                },
+                chapters: {
+                    include: {
+                        notes: { select: { pdfUrl: true, content: true } },
+                    },
+                },
+            },
+        });
+        if (!subject) {
+            return res.status(404).json({ message: "Subject not found" });
+        }
+
+        const filesToDelete = [];
+        for (const exam of subject.exams) {
+            for (const q of exam.questions) {
+                if (q.resourceUrl) filesToDelete.push(q.resourceUrl);
+                if (q.explanationImageUrl) filesToDelete.push(q.explanationImageUrl);
+                for (const opt of q.options) {
+                    if (opt.imageUrl) filesToDelete.push(opt.imageUrl);
+                }
+            }
+        }
+        for (const ch of subject.chapters) {
+            if (ch.pdfUrl) filesToDelete.push(ch.pdfUrl);
+            filesToDelete.push(...extractUploadUrlsFromText(ch.content));
+            for (const n of ch.notes) {
+                if (n.pdfUrl) filesToDelete.push(n.pdfUrl);
+                filesToDelete.push(...extractUploadUrlsFromText(n.content));
+            }
+        }
+
         await prisma.examSubject.delete({ where: { id } });
+        await deleteLocalFiles(filesToDelete);
+
         res.json({ message: "Subject deleted successfully" });
     } catch (err) {
         console.error("Error in deleteExamSubject:", err);
@@ -1443,7 +1489,30 @@ export const updateNationalExam = async (req, res) => {
 export const deleteNationalExam = async (req, res) => {
     const { id } = req.params;
     try {
+        const exam = await prisma.nationalExam.findUnique({
+            where: { id },
+            include: {
+                questions: {
+                    include: { options: { select: { imageUrl: true } } },
+                },
+            },
+        });
+        if (!exam) {
+            return res.status(404).json({ message: "National exam not found" });
+        }
+
+        const filesToDelete = [];
+        for (const q of exam.questions) {
+            if (q.resourceUrl) filesToDelete.push(q.resourceUrl);
+            if (q.explanationImageUrl) filesToDelete.push(q.explanationImageUrl);
+            for (const opt of q.options) {
+                if (opt.imageUrl) filesToDelete.push(opt.imageUrl);
+            }
+        }
+
         await prisma.nationalExam.delete({ where: { id } });
+        await deleteLocalFiles(filesToDelete);
+
         res.json({ message: "Exam deleted successfully" });
     } catch (err) {
         console.error("Error in deleteNationalExam:", err);
@@ -1468,7 +1537,7 @@ export const getExamQuestions = async (req, res) => {
     }
 };
 
-// ── Process Question Files (Cloudinary / Local Upload) ────────────────────────
+// ── Process Question Files (Local Disk Storage) ───────────────────────────────
 const processQuestionFiles = async (req) => {
     let finalResourceUrl = req.body.resourceUrl !== undefined ? req.body.resourceUrl : undefined;
     let finalExplanationImageUrl = req.body.explanationImageUrl !== undefined ? req.body.explanationImageUrl : undefined;
@@ -1491,22 +1560,27 @@ const processQuestionFiles = async (req) => {
         const field = (file.fieldname || "").trim();
 
         if (/^(questionImage|question_image|resourceUrl|image|questionFile|question)$/i.test(field)) {
-            finalResourceUrl = await uploadBufferToCloudinary(file.buffer, {
-                folder: "kuta_learning/national_exams/questions",
-                filename: file.originalname || "question.png"
+            const saved = await saveBufferToLocalDisk(file.buffer, {
+                prefix: "question",
+                filename: file.originalname || "question.png",
+                mimetype: file.mimetype,
             });
+            finalResourceUrl = saved.url;
         } else if (/^(explanationImage|explanation_image|explanationImageUrl|explanationFile|explanation)$/i.test(field)) {
-            finalExplanationImageUrl = await uploadBufferToCloudinary(file.buffer, {
-                folder: "kuta_learning/national_exams/explanations",
-                filename: file.originalname || "explanation.png"
+            const saved = await saveBufferToLocalDisk(file.buffer, {
+                prefix: "explanation",
+                filename: file.originalname || "explanation.png",
+                mimetype: file.mimetype,
             });
+            finalExplanationImageUrl = saved.url;
         } else {
             const match = field.match(/option(?:Image|_image|s)?(?:\[|_)?(\d+)(?:\]|_image|Image)?/i);
             if (match && match[1] !== undefined) {
                 const optIndex = parseInt(match[1], 10);
-                const uploadedUrl = await uploadBufferToCloudinary(file.buffer, {
-                    folder: "kuta_learning/national_exams/options",
-                    filename: file.originalname || `option_${optIndex}.png`
+                const saved = await saveBufferToLocalDisk(file.buffer, {
+                    prefix: `option_${optIndex}`,
+                    filename: file.originalname || `option_${optIndex}.png`,
+                    mimetype: file.mimetype,
                 });
 
                 if (!Array.isArray(options)) {
@@ -1517,7 +1591,7 @@ const processQuestionFiles = async (req) => {
                 if (!options[optIndex]) {
                     options[optIndex] = { text: "", isCorrect: false };
                 }
-                options[optIndex].imageUrl = uploadedUrl;
+                options[optIndex].imageUrl = saved.url;
             }
         }
     }
@@ -1535,11 +1609,12 @@ export const uploadExamImage = async (req, res) => {
         if (!file) {
             return res.status(400).json({ message: "No image file provided" });
         }
-        const url = await uploadBufferToCloudinary(file.buffer, {
-            folder: "kuta_learning/national_exams",
-            filename: file.originalname || "image.png"
+        const saved = await saveBufferToLocalDisk(file.buffer, {
+            prefix: "exam",
+            filename: file.originalname || "image.png",
+            mimetype: file.mimetype,
         });
-        res.status(201).json({ url });
+        res.status(201).json({ url: saved.url, filename: saved.filename });
     } catch (err) {
         console.error("Error in uploadExamImage:", err);
         res.status(500).json({ message: "Upload failed", detail: err.message });
@@ -1594,6 +1669,14 @@ export const updateExamQuestion = async (req, res) => {
     let { text, type, resourceUrl, explanationImageUrl, explanation } = req.body;
 
     try {
+        const existing = await prisma.examQuestion.findUnique({
+            where: { id: questionId },
+            include: { options: { select: { imageUrl: true } } },
+        });
+        if (!existing) {
+            return res.status(404).json({ message: "Question not found" });
+        }
+
         const fileData = await processQuestionFiles(req);
         if (fileData.resourceUrl !== undefined) resourceUrl = fileData.resourceUrl;
         if (fileData.explanationImageUrl !== undefined) explanationImageUrl = fileData.explanationImageUrl;
@@ -1629,6 +1712,24 @@ export const updateExamQuestion = async (req, res) => {
                 include: { options: { orderBy: { order: "asc" } } }
             });
         });
+
+        const filesToDelete = [];
+        if (existing.resourceUrl && updated.resourceUrl !== existing.resourceUrl) {
+            filesToDelete.push(existing.resourceUrl);
+        }
+        if (existing.explanationImageUrl && updated.explanationImageUrl !== existing.explanationImageUrl) {
+            filesToDelete.push(existing.explanationImageUrl);
+        }
+        if (Array.isArray(options) && options.length > 0) {
+            const retainedOptionImages = new Set(updated.options.map((o) => o.imageUrl).filter(Boolean));
+            for (const oldOpt of existing.options) {
+                if (oldOpt.imageUrl && !retainedOptionImages.has(oldOpt.imageUrl)) {
+                    filesToDelete.push(oldOpt.imageUrl);
+                }
+            }
+        }
+        await deleteLocalFiles(filesToDelete);
+
         res.json(updated);
     } catch (err) {
         console.error("Error in updateExamQuestion:", err);
@@ -1639,7 +1740,23 @@ export const updateExamQuestion = async (req, res) => {
 export const deleteExamQuestion = async (req, res) => {
     const { questionId } = req.params;
     try {
+        const existing = await prisma.examQuestion.findUnique({
+            where: { id: questionId },
+            include: { options: { select: { imageUrl: true } } },
+        });
+        if (!existing) {
+            return res.status(404).json({ message: "Question not found" });
+        }
+
+        const filesToDelete = [
+            existing.resourceUrl,
+            existing.explanationImageUrl,
+            ...existing.options.map((o) => o.imageUrl),
+        ];
+
         await prisma.examQuestion.delete({ where: { id: questionId } });
+        await deleteLocalFiles(filesToDelete);
+
         res.json({ message: "Question deleted successfully" });
     } catch (err) {
         console.error("Error in deleteExamQuestion:", err);

@@ -13,7 +13,7 @@ import {
     TrashIcon,
     XMarkIcon,
 } from '@heroicons/react/24/outline';
-import api from '../../services/api';
+import api, { resolveAssetUrl } from '../../services/api';
 import { UPLOAD_LIMITS_MB, validateFileByKind } from '../../constants/uploadLimits';
 import RichNoteContent from '../../components/RichNoteContent';
 import {
@@ -326,13 +326,23 @@ export default function AdminShortNotes() {
             const { data } = await api.post('/upload', formData, {
                 headers: { 'Content-Type': 'multipart/form-data' },
             });
-            const imageUrl = new URL(data.url);
-            if (imageUrl.protocol !== 'https:' || imageUrl.hostname !== 'res.cloudinary.com') {
+            const uploadedUrl = typeof data?.url === 'string' ? data.url.trim() : '';
+            const isRelativeUpload = /^\/uploads\/[^\s]+$/.test(uploadedUrl);
+            let isHttpUrl = false;
+            if (!isRelativeUpload && uploadedUrl) {
+                try {
+                    const parsed = new URL(uploadedUrl);
+                    isHttpUrl = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+                } catch {
+                    isHttpUrl = false;
+                }
+            }
+            if (!isRelativeUpload && !isHttpUrl) {
                 throw new Error('The image upload returned an unsupported image URL.');
             }
 
             const { mode, index } = imageInsertTargetRef.current;
-            const cleanUrl = imageUrl.toString();
+            const cleanUrl = uploadedUrl;
 
             setContentBlocks((prev) => {
                 if (mode === 'replace' && index !== null && prev[index]) {
@@ -1218,7 +1228,7 @@ export default function AdminShortNotes() {
                                                             {block.type === 'image' && (
                                                                 <div className="space-y-2">
                                                                     <img
-                                                                        src={block.url}
+                                                                        src={resolveAssetUrl(block.url)}
                                                                         alt={block.caption || 'Note image'}
                                                                         className="max-h-56 rounded-lg border border-gray-200 bg-gray-50 object-contain"
                                                                     />

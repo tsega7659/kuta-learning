@@ -1,4 +1,5 @@
 import { prisma } from "../../prisma.js";
+import { deleteLocalFile, deleteLocalFiles } from "../../services/localStorageService.js";
 
 export const getTopics = async (req, res) => {
     try {
@@ -42,6 +43,7 @@ export const createTopic = async (req, res) => {
 export const updateTopic = async (req, res) => {
     const { title, description, coverImage, order } = req.body;
     try {
+        const existing = await prisma.topic.findUnique({ where: { id: req.params.id }, select: { coverImage: true } });
         const updateData = { title, description };
         if (coverImage !== undefined) updateData.coverImage = coverImage;
         const finalOrder = parseInt(order);
@@ -51,6 +53,9 @@ export const updateTopic = async (req, res) => {
             where: { id: req.params.id },
             data: updateData,
         });
+        if (existing?.coverImage && coverImage !== undefined && existing.coverImage !== coverImage) {
+            await deleteLocalFile(existing.coverImage);
+        }
         res.json(topic);
     } catch (err) {
         res.status(500).json({ message: "Server error" });
@@ -59,7 +64,29 @@ export const updateTopic = async (req, res) => {
 
 export const deleteTopic = async (req, res) => {
     try {
+        const existing = await prisma.topic.findUnique({
+            where: { id: req.params.id },
+            select: {
+                coverImage: true,
+                lessons: {
+                    select: {
+                        coverImage: true,
+                        contents: { select: { content: true, type: true } }
+                    }
+                }
+            }
+        });
         await prisma.topic.delete({ where: { id: req.params.id } });
+        if (existing) {
+            const urls = [existing.coverImage];
+            for (const ls of existing.lessons || []) {
+                urls.push(ls.coverImage);
+                for (const c of ls.contents || []) {
+                    if (c.type !== "TEXT") urls.push(c.content);
+                }
+            }
+            await deleteLocalFiles(urls);
+        }
         res.json({ message: "Topic deleted successfully" });
     } catch (err) {
         res.status(500).json({ message: "Server error" });

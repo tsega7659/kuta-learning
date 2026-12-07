@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import api from '../../services/api';
+import api, { resolveAssetUrl } from '../../services/api';
 import {
     PlusCircleIcon, ArrowPathIcon, TrashIcon, PencilSquareIcon,
     CheckCircleIcon, ClockIcon, BookOpenIcon, ArrowLeftIcon,
@@ -1111,7 +1111,7 @@ export default function AdminNationalExams() {
                                         {q.resourceUrl && (
                                             <div className="pl-9">
                                                 <img
-                                                    src={q.resourceUrl}
+                                                    src={resolveAssetUrl(q.resourceUrl)}
                                                     alt="Question Diagram"
                                                     className="max-h-48 rounded-xl border border-gray-200 bg-white p-1.5 object-contain shadow-xs"
                                                     onError={(e) => { e.target.style.display = 'none'; }}
@@ -1140,7 +1140,7 @@ export default function AdminNationalExams() {
                                                         <div className="flex-1 flex items-center gap-2 min-w-0">
                                                             {opt.imageUrl && (
                                                                 <img
-                                                                    src={opt.imageUrl}
+                                                                    src={resolveAssetUrl(opt.imageUrl)}
                                                                     alt={letter}
                                                                     className="w-8 h-8 rounded object-cover border border-gray-200 shrink-0"
                                                                 />
@@ -1166,7 +1166,7 @@ export default function AdminNationalExams() {
                                                 )}
                                                 {q.explanationImageUrl && (
                                                     <img
-                                                        src={q.explanationImageUrl}
+                                                        src={resolveAssetUrl(q.explanationImageUrl)}
                                                         alt="Solution Diagram"
                                                         className="max-h-40 rounded-lg border border-orange-200 bg-white p-1.5 object-contain"
                                                     />

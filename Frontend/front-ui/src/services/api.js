@@ -2,6 +2,19 @@ import axios from 'axios';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'https://kuta-learning.onrender.com/api';
 
+const API_ORIGIN = /^https?:\/\//i.test(API_BASE)
+    ? API_BASE.replace(/\/api\/?$/, '')
+    : '';
+
+export const resolveAssetUrl = (url) => {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (/^\/uploads\/[^\s]+$/.test(trimmed)) {
+        return `${API_ORIGIN}${trimmed}`;
+    }
+    return trimmed;
+};
+
 const api = axios.create({
     baseURL: API_BASE,
     withCredentials: true,

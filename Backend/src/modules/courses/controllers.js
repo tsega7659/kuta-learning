@@ -1,4 +1,5 @@
 import { prisma } from "../../prisma.js";
+import { deleteLocalFile, deleteLocalFiles } from "../../services/localStorageService.js";
 
 export const getAllCourses = async (req, res) => {
     try {
@@ -251,10 +252,14 @@ export const updateCourse = async (req, res) => {
     const { id } = req.params;
     const { title, description, coverImage, gradeLevel } = req.body;
     try {
+        const existing = await prisma.course.findUnique({ where: { id }, select: { coverImage: true } });
         const course = await prisma.course.update({
             where: { id },
             data: { title, description, coverImage, gradeLevel: parseInt(gradeLevel) },
         });
+        if (existing?.coverImage && coverImage !== undefined && existing.coverImage !== coverImage) {
+            await deleteLocalFile(existing.coverImage);
+        }
         res.json(course);
     } catch (err) {
         res.status(500).json({ message: "Server error" });
@@ -264,7 +269,45 @@ export const updateCourse = async (req, res) => {
 export const deleteCourse = async (req, res) => {
     const { id } = req.params;
     try {
+        const existing = await prisma.course.findUnique({
+            where: { id },
+            select: {
+                coverImage: true,
+                chapters: {
+                    select: {
+                        coverImage: true,
+                        topics: {
+                            select: {
+                                coverImage: true,
+                                lessons: {
+                                    select: {
+                                        coverImage: true,
+                                        contents: { select: { content: true, type: true } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
         await prisma.course.delete({ where: { id } });
+        if (existing) {
+            const urls = [existing.coverImage];
+            for (const ch of existing.chapters || []) {
+                urls.push(ch.coverImage);
+                for (const tp of ch.topics || []) {
+                    urls.push(tp.coverImage);
+                    for (const ls of tp.lessons || []) {
+                        urls.push(ls.coverImage);
+                        for (const c of ls.contents || []) {
+                            if (c.type !== "TEXT") urls.push(c.content);
+                        }
+                    }
+                }
+            }
+            await deleteLocalFiles(urls);
+        }
         res.json({ message: "Course deleted successfully" });
     } catch (err) {
         res.status(500).json({ message: "Server error" });

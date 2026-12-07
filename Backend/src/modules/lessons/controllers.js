@@ -1,4 +1,5 @@
 import { prisma } from "../../prisma.js";
+import { deleteLocalFile, deleteLocalFiles } from "../../services/localStorageService.js";
 
 export const getLessons = async (req, res) => {
     try {
@@ -42,6 +43,7 @@ export const createLesson = async (req, res) => {
 export const updateLesson = async (req, res) => {
     const { title, description, coverImage, order } = req.body;
     try {
+        const existing = await prisma.lesson.findUnique({ where: { id: req.params.id }, select: { coverImage: true } });
         const updateData = { title, description };
         if (coverImage !== undefined) updateData.coverImage = coverImage;
         const finalOrder = parseInt(order);
@@ -51,6 +53,9 @@ export const updateLesson = async (req, res) => {
             where: { id: req.params.id },
             data: updateData,
         });
+        if (existing?.coverImage && coverImage !== undefined && existing.coverImage !== coverImage) {
+            await deleteLocalFile(existing.coverImage);
+        }
         res.json(lesson);
     } catch (err) {
         res.status(500).json({ message: "Server error" });
@@ -59,7 +64,21 @@ export const updateLesson = async (req, res) => {
 
 export const deleteLesson = async (req, res) => {
     try {
+        const existing = await prisma.lesson.findUnique({
+            where: { id: req.params.id },
+            select: {
+                coverImage: true,
+                contents: { select: { content: true, type: true } }
+            }
+        });
         await prisma.lesson.delete({ where: { id: req.params.id } });
+        if (existing) {
+            const urls = [
+                existing.coverImage,
+                ...(existing.contents || []).filter((c) => c.type !== "TEXT").map((c) => c.content)
+            ];
+            await deleteLocalFiles(urls);
+        }
         res.json({ message: "Lesson deleted successfully" });
     } catch (err) {
         res.status(500).json({ message: "Server error" });

@@ -1,12 +1,19 @@
-const IMAGE_OR_HEADING_TOKEN = /(!\[[^\]]*\]\(https:\/\/[^)\s]+\)|^#{2,3}\s+[^\n]+$)/gm;
+import { resolveAssetUrl } from '../services/api';
+
+const IMAGE_OR_HEADING_TOKEN = /(!\[[^\]]*\]\((?:https?:\/\/|\/uploads\/)[^)\s]+\)|^#{2,3}\s+[^\n]+$)/gm;
 
 const getImageUrl = (markdown) => {
-    const match = markdown.match(/^!\[([^\]]*)\]\((https:\/\/[^)\s]+)\)$/);
+    const match = markdown.match(/^!\[([^\]]*)\]\(((?:https?:\/\/|\/uploads\/)[^)\s]+)\)$/);
     if (!match) return null;
 
+    const rawUrl = match[2];
+    if (rawUrl.startsWith('/uploads/')) {
+        return { alt: match[1], src: resolveAssetUrl(rawUrl) };
+    }
+
     try {
-        const url = new URL(match[2]);
-        if (url.hostname !== 'res.cloudinary.com') return null;
+        const url = new URL(rawUrl);
+        if (!['https:', 'http:'].includes(url.protocol)) return null;
         return { alt: match[1], src: url.toString() };
     } catch {
         return null;

@@ -70,9 +70,11 @@ import superAdminRoutes from "./modules/superAdmin/routes.js";
 import studentRedeemRoutes from "./modules/students/redeemRoutes.js";
 import { getAttempt } from "./modules/quizzes/controllers.js";
 import { authenticateToken } from "./middlewares/authenticateToken.js";
+import { ensureUploadsDir } from "./services/localStorageService.js";
 
-// Serve the uploads folder publicly so the frontend can display the files
-app.use("/uploads", express.static("uploads"));
+// Serve the local uploads directory publicly so clients and Nginx/Express can access `/uploads/<filename>`
+const uploadsDir = ensureUploadsDir();
+app.use("/uploads", express.static(uploadsDir));
 
 app.use("/api/auth", authRoutes);
 app.use("/api/courses", courseRoutes);

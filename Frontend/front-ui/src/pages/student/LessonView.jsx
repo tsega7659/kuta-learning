@@ -5,7 +5,7 @@ import {
     FaFaceSmileBeam, FaFileLines, FaLock, FaArrowRight, FaTrophy, FaPause, FaPlay,
     FaFilePdf, FaDownload, FaSpinner
 } from 'react-icons/fa6';
-import api from '../../services/api';
+import api, { resolveAssetUrl } from '../../services/api';
 
 const normalizeDocUrl = (url) => {
     if (!url) return '';
@@ -70,7 +70,7 @@ export default function LessonView() {
         const filename = `${safeTitle}.${ext}`;
 
         try {
-            if (cleanUrl.includes('cloudinary.com')) {
+            if (cleanUrl.includes('cloudinary.com') || cleanUrl.startsWith('/uploads/') || cleanUrl.includes('/uploads/')) {
                 const res = await api.get('/upload/download', {
                     params: { url: cleanUrl, filename },
                     responseType: 'blob',
@@ -88,7 +88,7 @@ export default function LessonView() {
             }
 
             const a = document.createElement('a');
-            a.href = cleanUrl;
+            a.href = resolveAssetUrl(cleanUrl);
             a.target = '_blank';
             a.rel = 'noreferrer';
             document.body.appendChild(a);
@@ -135,8 +135,9 @@ export default function LessonView() {
     };
 
     const handleAudioToggle = (url) => {
+        const resolvedUrl = resolveAssetUrl(url);
         if (!audioRef.current) {
-            const audio = new Audio(url);
+            const audio = new Audio(resolvedUrl);
             audio.onplay = () => setAudioState({ url, status: 'playing' });
             audio.onpause = () => setAudioState({ url, status: 'paused' });
             audio.onended = () => setAudioState({ url, status: 'ended' });
@@ -145,7 +146,7 @@ export default function LessonView() {
             return;
         }
 
-        if (audioRef.current.src === url) {
+        if (audioRef.current.src === resolvedUrl || audioState.url === url) {
             if (audioRef.current.paused) {
                 audioRef.current.play();
                 setAudioState({ url, status: 'playing' });
@@ -157,7 +158,7 @@ export default function LessonView() {
         }
 
         audioRef.current.pause();
-        audioRef.current = new Audio(url);
+        audioRef.current = new Audio(resolvedUrl);
         audioRef.current.onplay = () => setAudioState({ url, status: 'playing' });
         audioRef.current.onpause = () => setAudioState({ url, status: 'paused' });
         audioRef.current.onended = () => setAudioState({ url, status: 'ended' });
@@ -231,7 +232,7 @@ export default function LessonView() {
                 {lesson?.coverImage && (
                     <div className="w-full h-44 rounded-[28px] overflow-hidden shadow-soft border border-orange-100">
                         <img
-                            src={lesson.coverImage}
+                            src={resolveAssetUrl(lesson.coverImage)}
                             alt={lesson.title}
                             className="w-full h-full object-cover"
                         />
@@ -269,7 +270,7 @@ export default function LessonView() {
                                 {item.description && (
                                     <h3 className="font-black text-[#0c3b6b] text-[15px] mb-2 px-2">{item.description}</h3>
                                 )}
-                                <img src={item.content} alt="Lesson Visual" className="w-full rounded-[20px] object-cover" />
+                                <img src={resolveAssetUrl(item.content)} alt="Lesson Visual" className="w-full rounded-[20px] object-cover" />
                             </div>
                         );
 
@@ -280,7 +281,7 @@ export default function LessonView() {
                                     <h3 className="font-black text-[#0c3b6b] text-[15px]">{item.description || 'Watch & Learn'}</h3>
                                 </div>
                                 <div className="w-full aspect-video bg-black rounded-[20px] overflow-hidden shadow-inner">
-                                    <video src={item.content} controls className="w-full h-full" />
+                                    <video src={resolveAssetUrl(item.content)} controls className="w-full h-full" />
                                 </div>
                             </div>
                         );

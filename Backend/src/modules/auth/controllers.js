@@ -4,6 +4,7 @@ import { OAuth2Client } from "google-auth-library";
 import { prisma } from "../../prisma.js";
 import { validationResult } from "express-validator";
 import { sendOtpEmail } from "../../services/emailService.js";
+import { deleteLocalFile } from "../../services/localStorageService.js";
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 const getAllowedAudiences = () =>
@@ -646,10 +647,18 @@ export const updateProfile = async (req, res) => {
             }
         }
 
+        const existingProfile = avatarUrl !== undefined
+            ? await prisma.studentProfile.findUnique({ where: { userId: req.user.id }, select: { avatarUrl: true } })
+            : null;
+
         const profile = await prisma.studentProfile.update({
             where: { userId: req.user.id },
             data,
         });
+
+        if (existingProfile?.avatarUrl && avatarUrl !== undefined && existingProfile.avatarUrl !== avatarUrl) {
+            await deleteLocalFile(existingProfile.avatarUrl);
+        }
 
         res.json({
             message: "Profile updated successfully",

@@ -1,4 +1,5 @@
 import { prisma } from "../../prisma.js";
+import { deleteLocalFile, deleteLocalFiles } from "../../services/localStorageService.js";
 
 
 const validateQuestionOptions = (type, options) => {
@@ -185,7 +186,26 @@ export const updateQuiz = async (req, res) => {
 
 export const deleteQuiz = async (req, res) => {
     try {
+        const existing = await prisma.quiz.findUnique({
+            where: { id: req.params.quizId },
+            select: {
+                questions: {
+                    select: {
+                        resourceUrl: true,
+                        options: { select: { imageUrl: true } }
+                    }
+                }
+            }
+        });
         await prisma.quiz.delete({ where: { id: req.params.quizId } });
+        if (existing) {
+            const urls = [];
+            for (const q of existing.questions || []) {
+                urls.push(q.resourceUrl);
+                for (const opt of q.options || []) urls.push(opt.imageUrl);
+            }
+            await deleteLocalFiles(urls);
+        }
         res.json({ message: "Quiz deleted" });
     } catch (err) {
         console.error(err);
@@ -242,6 +262,9 @@ export const addQuestion = async (req, res) => {
 export const updateQuestion = async (req, res) => {
     const { type, text, explanation, resourceUrl, order } = req.body;
     try {
+        const existing = resourceUrl !== undefined
+            ? await prisma.question.findUnique({ where: { id: req.params.questionId }, select: { resourceUrl: true } })
+            : null;
         const data = {};
         if (text !== undefined) {
             if (!String(text).trim()) return res.status(400).json({ message: "Question text cannot be empty" });
@@ -257,6 +280,9 @@ export const updateQuestion = async (req, res) => {
             data,
             include: { options: { orderBy: { order: "asc" } } }
         });
+        if (existing?.resourceUrl && existing.resourceUrl !== data.resourceUrl) {
+            await deleteLocalFile(existing.resourceUrl);
+        }
         res.json(question);
     } catch (err) {
         console.error(err);
@@ -266,7 +292,17 @@ export const updateQuestion = async (req, res) => {
 
 export const deleteQuestion = async (req, res) => {
     try {
+        const existing = await prisma.question.findUnique({
+            where: { id: req.params.questionId },
+            select: { resourceUrl: true, options: { select: { imageUrl: true } } }
+        });
         await prisma.question.delete({ where: { id: req.params.questionId } });
+        if (existing) {
+            await deleteLocalFiles([
+                existing.resourceUrl,
+                ...(existing.options || []).map((opt) => opt.imageUrl)
+            ]);
+        }
         res.json({ message: "Question deleted" });
     } catch (err) {
         console.error(err);
@@ -312,6 +348,9 @@ export const addOption = async (req, res) => {
 export const updateOption = async (req, res) => {
     const { text, isCorrect, imageUrl } = req.body;
     try {
+        const existing = imageUrl !== undefined
+            ? await prisma.questionOption.findUnique({ where: { id: req.params.optionId }, select: { imageUrl: true } })
+            : null;
         const data = {};
         if (text !== undefined) {
             data.text = String(text).trim();
@@ -335,6 +374,9 @@ export const updateOption = async (req, res) => {
             where: { id: req.params.optionId },
             data
         });
+        if (existing?.imageUrl && existing.imageUrl !== data.imageUrl) {
+            await deleteLocalFile(existing.imageUrl);
+        }
         res.json(option);
     } catch (err) {
         console.error(err);
@@ -344,7 +386,14 @@ export const updateOption = async (req, res) => {
 
 export const deleteOption = async (req, res) => {
     try {
+        const existing = await prisma.questionOption.findUnique({
+            where: { id: req.params.optionId },
+            select: { imageUrl: true }
+        });
         await prisma.questionOption.delete({ where: { id: req.params.optionId } });
+        if (existing?.imageUrl) {
+            await deleteLocalFile(existing.imageUrl);
+        }
         res.json({ message: "Option deleted" });
     } catch (err) {
         console.error(err);

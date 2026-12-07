@@ -1,4 +1,4 @@
-const IMAGE_LINE_REGEX = /^!\[([^\]]*)\]\((https:\/\/[^)\s]+)\)$/;
+const IMAGE_LINE_REGEX = /^!\[([^\]]*)\]\(((?:https?:\/\/|\/uploads\/)[^)\s]+)\)$/;
 const SUBTOPIC_LINE_REGEX = /^#{2,3}\s+(.+)$/;
 
 const createBlockId = () =>
