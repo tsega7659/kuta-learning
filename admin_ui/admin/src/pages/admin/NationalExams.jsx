@@ -226,6 +226,9 @@ export default function AdminNationalExams() {
                 validationErrorCount: data.validationErrors?.length || 0,
             });
             setImportResult(data);
+            if (data.success) {
+                setShowImportModal(false);
+            }
             const importedExams = data.exams || (data.exam ? [data.exam] : []);
             const firstExam = importedExams[0];
             if (firstExam && [6, 8, 12].includes(firstExam.gradeLevel)) {

@@ -11,11 +11,20 @@ import {
   AlertCircle,
   X,
 } from "lucide-react";
-import { api } from "../api/client";
+import { api, API_BASE_URL } from "../api/client";
 import StatusBadge from "../components/StatusBadge";
 import ConfirmModal from "../components/ConfirmModal";
 
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F"];
+const API_ORIGIN = /^https?:\/\//i.test(API_BASE_URL)
+  ? API_BASE_URL.replace(/\/api\/?$/, "")
+  : "";
+
+const resolveAssetUrl = (url) => {
+  if (!url || typeof url !== "string") return "";
+  const trimmed = url.trim();
+  return /^\/uploads\/[^\s]+$/.test(trimmed) ? `${API_ORIGIN}${trimmed}` : trimmed;
+};
 
 export default function TopicAlignment() {
   // Queue state
@@ -529,7 +538,7 @@ export default function TopicAlignment() {
                   <p className="text-xs text-gray-800 leading-relaxed whitespace-pre-wrap mb-3">{q.text}</p>
 
                   {q.resourceUrl && (
-                    <img src={q.resourceUrl} alt="Question visual" className="max-h-44 rounded border border-gray-200 mb-3" />
+                    <img src={resolveAssetUrl(q.resourceUrl)} alt="Question visual" className="max-h-44 rounded border border-gray-200 mb-3" />
                   )}
 
                   {q.options?.length > 0 && (
@@ -544,6 +553,13 @@ export default function TopicAlignment() {
                           }`}
                         >
                           <span className="font-bold shrink-0">{OPTION_LETTERS[idx] || idx + 1}.</span>
+                          {opt.imageUrl && (
+                            <img
+                              src={resolveAssetUrl(opt.imageUrl)}
+                              alt={`Option ${OPTION_LETTERS[idx] || idx + 1}`}
+                              className="h-16 w-16 shrink-0 rounded border border-gray-200 bg-white object-contain"
+                            />
+                          )}
                           <span className="flex-1">{opt.text}</span>
                           {opt.isCorrect && <CheckCircle2 className="w-3.5 h-3.5 text-[#0F4C81] shrink-0 mt-0.5" />}
                         </div>

@@ -61,6 +61,8 @@ export default function AdminShortNotes() {
 
     const [noteTitle, setNoteTitle] = useState('');
     const [noteTopicId, setNoteTopicId] = useState('');
+    const [newExamTopicName, setNewExamTopicName] = useState('');
+    const [creatingExamTopic, setCreatingExamTopic] = useState(false);
     const [noteSubtitle, setNoteSubtitle] = useState('');
     const [noteDescription, setNoteDescription] = useState('');
     const [contentBlocks, setContentBlocks] = useState([makeBlock('paragraph')]);
@@ -534,6 +536,35 @@ export default function AdminShortNotes() {
         setNoteModalOpen(true);
     };
 
+    const handleCreateExamTopic = async () => {
+        const name = newExamTopicName.trim();
+        if (!name || !selectedSubject) return;
+
+        setModalError('');
+        setCreatingExamTopic(true);
+        try {
+            const { data } = await api.post('/short-notes/topics', {
+                name,
+                subjectId,
+                gradeLevel: selectedCurriculumGrade,
+            });
+            if (!data.topic?.id) {
+                throw new Error('The topic could not be created.');
+            }
+            setExamTopics((currentTopics) => (
+                currentTopics.some((topic) => topic.id === data.topic.id)
+                    ? currentTopics
+                    : [...currentTopics, data.topic]
+            ));
+            setNoteTopicId(data.topic.id);
+            setNewExamTopicName('');
+        } catch (requestError) {
+            setModalError(getErrorMessage(requestError, 'Could not create this topic.'));
+        } finally {
+            setCreatingExamTopic(false);
+        }
+    };
+
     const saveNote = async (event) => {
         event.preventDefault();
         setModalError('');
@@ -552,7 +583,7 @@ export default function AdminShortNotes() {
             setModalError(
                 examTopics.length > 0
                     ? 'Select an aligned exam topic for this short note.'
-                    : 'No aligned topics are available for this subject and grade. Ask a super admin to align topics with exam questions.'
+                    : 'No topics are available for this subject and grade. Add one above to continue.'
             );
             return;
         }
@@ -1072,31 +1103,49 @@ export default function AdminShortNotes() {
                                     />
                                 </label>
                                 <label className="block text-sm font-bold text-gray-600">
-                                    Aligned exam topic *
+                                    Topic for this note *
                                     <select
                                         value={noteTopicId}
                                         onChange={(event) => setNoteTopicId(event.target.value)}
                                         required
-                                        disabled={loadingExamTopics || examTopics.length === 0}
+                                        disabled={loadingExamTopics}
                                         className="mt-2 w-full rounded-xl border border-gray-200 bg-white px-3 py-3 font-normal text-gray-800 focus:border-[#0F4C81] focus:outline-none disabled:bg-gray-100"
                                     >
                                         <option value="">
                                             {loadingExamTopics
-                                                ? 'Loading aligned topics...'
+                                                ? 'Loading topics...'
                                                 : examTopics.length > 0
-                                                    ? 'Select an exam topic'
-                                                    : 'No aligned topics available'}
+                                                    ? 'Select a topic'
+                                                    : 'No topics available'}
                                         </option>
                                         {examTopics.map((topic) => (
                                             <option key={topic.id} value={topic.id}>
-                                                {topic.name} ({topic.questionCount} questions)
+                                                {topic.name} ({topic.questionCount} exam questions)
                                             </option>
                                         ))}
                                     </select>
                                     <span className="mt-1 block text-xs font-normal text-gray-500">
-                                        Topics are managed by the super admin and linked to exam questions.
+                                        Topics are shared with the super admin. Add one here if none of the existing topics fit.
                                     </span>
                                 </label>
+                                <div className="flex flex-col gap-2 sm:flex-row">
+                                    <input
+                                        value={newExamTopicName}
+                                        onChange={(event) => setNewExamTopicName(event.target.value)}
+                                        maxLength={120}
+                                        placeholder="Add a topic for this subject and grade"
+                                        aria-label="New topic name"
+                                        className="min-w-0 flex-1 rounded-xl border border-gray-200 px-3 py-2.5 font-normal text-gray-800 focus:border-[#0F4C81] focus:outline-none"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={handleCreateExamTopic}
+                                        disabled={creatingExamTopic || loadingExamTopics || !newExamTopicName.trim()}
+                                        className="rounded-xl border border-[#0F4C81] px-4 py-2.5 text-sm font-bold text-[#0F4C81] hover:bg-[#edf4fa] disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                        {creatingExamTopic ? 'Adding topic...' : 'Add topic'}
+                                    </button>
+                                </div>
                                 <label className="block text-sm font-bold text-gray-600">
                                     Subtitle <span className="font-normal text-gray-400">(optional)</span>
                                     <input

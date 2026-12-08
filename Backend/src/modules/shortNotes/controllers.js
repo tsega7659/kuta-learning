@@ -49,7 +49,6 @@ export const getShortNoteTopics = async (req, res) => {
             where: {
                 subjectId,
                 gradeLevel,
-                questions: { some: {} },
             },
             orderBy: { name: "asc" },
             include: { _count: { select: { questions: true } } },
@@ -67,6 +66,60 @@ export const getShortNoteTopics = async (req, res) => {
     } catch (err) {
         console.error("Get short-note topics error:", err);
         res.status(500).json({ message: "Failed to load aligned exam topics" });
+    }
+};
+
+export const createShortNoteTopic = async (req, res) => {
+    try {
+        const subjectId = String(req.body?.subjectId || "");
+        const gradeLevel = Number(req.body?.gradeLevel);
+        const name = String(req.body?.name || "").trim();
+
+        if (!name || !subjectId || !Number.isInteger(gradeLevel) || gradeLevel <= 0) {
+            return res.status(400).json({ message: "Topic name, subject, and valid grade level are required." });
+        }
+
+        const subject = await prisma.examSubject.findUnique({
+            where: { id: subjectId },
+            select: { id: true, gradeLevels: true },
+        });
+        if (!subject) return res.status(404).json({ message: "Subject not found." });
+        if (!subject.gradeLevels.includes(gradeLevel)) {
+            return res.status(400).json({ message: "This subject is not available for the selected grade." });
+        }
+
+        const normalizedName = name.toLowerCase().replace(/\s+/g, " ");
+        const topic = await prisma.examTopic.upsert({
+            where: {
+                gradeLevel_subjectId_normalizedName: {
+                    gradeLevel,
+                    subjectId,
+                    normalizedName,
+                },
+            },
+            update: {},
+            create: {
+                name,
+                normalizedName,
+                gradeLevel,
+                subjectId,
+            },
+            include: { _count: { select: { questions: true } } },
+        });
+
+        res.status(201).json({
+            topic: {
+                id: topic.id,
+                name: topic.name,
+                normalizedName: topic.normalizedName,
+                gradeLevel: topic.gradeLevel,
+                subjectId: topic.subjectId,
+                questionCount: topic._count.questions,
+            },
+        });
+    } catch (err) {
+        console.error("Create short-note topic error:", err);
+        res.status(500).json({ message: "Failed to create topic" });
     }
 };
 
@@ -652,13 +705,12 @@ export const createShortNote = async (req, res) => {
                 id: topicId,
                 subjectId: chapter.subjectId,
                 gradeLevel: chapter.gradeLevel,
-                questions: { some: {} },
             },
             select: { id: true },
         });
         if (!topic) {
             return res.status(400).json({
-                message: "Choose a topic aligned with questions for this subject and grade.",
+                message: "Choose a topic for this subject and grade.",
             });
         }
 
@@ -792,13 +844,12 @@ export const updateShortNote = async (req, res) => {
                     id: topicId,
                     subjectId: existing.chapter.subjectId,
                     gradeLevel: existing.chapter.gradeLevel,
-                    questions: { some: {} },
                 },
                 select: { id: true },
             });
             if (!topic) {
                 return res.status(400).json({
-                    message: "Choose a topic aligned with questions for this subject and grade.",
+                    message: "Choose a topic for this subject and grade.",
                 });
             }
         }

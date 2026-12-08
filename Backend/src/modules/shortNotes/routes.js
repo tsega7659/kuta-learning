@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
     getShortNoteTopics,
+    createShortNoteTopic,
     getShortNoteRecommendations,
     getShortNotesSubjects,
     getSubjectNoteDetails,
@@ -20,6 +21,7 @@ import { requireRole } from "../../middlewares/requireRole.js";
 const router = Router();
 
 router.get("/topics", authenticateToken, requireRole(["CONTENT_MANAGER"]), getShortNoteTopics);
+router.post("/topics", authenticateToken, requireRole(["CONTENT_MANAGER"]), createShortNoteTopic);
 router.get(
     "/recommendations",
     authenticateToken,
