@@ -1,0 +1,528 @@
+{
+  "service": "Kuta Learning Backend API - National Exams, Short Notes & Bundle Payments",
+  "version": "2.0.0",
+  "baseUrl": "{{BASE_URL}}/api",
+  "authentication": {
+    "type": "Bearer JWT",
+    "header": "Authorization: Bearer <access_token>",
+    "studentRoleRequired": true
+  },
+  "accessControlModel": {
+    "businessLogicAuthority": "SUPER_ADMIN only configures FREE/PAID/PREVIEW access and pricing rules via ExamPricingRule.",
+    "examAccessTypes": ["FREE", "PREVIEW (first 5 questions free)", "PAID"],
+    "shortNotesAccessTypes": ["FREE", "PAID"],
+    "purchaseScopes": {
+      "EXAM": "Unlocks 1 specific exam (plus optional short notes add-on for that subject/grade).",
+      "MULTI_EXAM": "Unlocks multiple selected examIds in one checkout (optional short notes deduplicated per subject).",
+      "SUBJECT": "Pay once to unlock all exams (across all years) and/or all short notes for 1 or multiple selected subjectIds.",
+      "YEAR": "Pay once to unlock all exams across all subjects for one specific exam year (e.g. 2024).",
+      "ALL_SUBJECTS": "Pay once to unlock all subjects' national exams (all years) and/or all subjects' short notes for the student's grade."
+    },
+    "paymentConfirmation": "All student purchase requests start with status = PENDING and unlock immediately once confirmed (status = PAID) or via school activation key."
+  },
+  "endpoints": {
+    "nationalExams": [
+      {
+        "name": "Get Exam Dashboard & Subjects",
+        "method": "GET",
+        "path": "/national-exams/dashboard",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": {
+          "gradeLevel": "optional integer (6, 8, 12)",
+          "stream": "optional string (NATURAL | SOCIAL | COMMON)"
+        },
+        "responseExample": {
+          "student": { "name": "Abebe", "gradeLevel": 12, "stream": "NATURAL", "isPremium": false },
+          "bannerExam": { "attemptId": null, "examId": "uuid", "title": "Math 2024", "subjectName": "Mathematics", "year": 2024, "status": "NOT_STARTED", "action": "Start Exam" },
+          "subjectsCount": 5,
+          "subjects": [
+            { "id": "sub-uuid", "name": "Mathematics", "code": "MATH", "totalExams": 6, "totalQuestions": 360, "completedExams": 1, "progressPercentage": 17 }
+          ]
+        }
+      },
+      {
+        "name": "List Exam Subjects",
+        "method": "GET",
+        "path": "/national-exams/subjects",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": {
+          "gradeLevel": "optional integer",
+          "stream": "optional string"
+        }
+      },
+      {
+        "name": "List Available Exam Years & Year Bundle Pricing",
+        "method": "GET",
+        "path": "/national-exams/years",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": { "gradeLevel": "optional integer", "stream": "optional string" },
+        "responseExample": {
+          "gradeLevel": 12,
+          "years": [
+            {
+              "year": 2024,
+              "gradeLevel": 12,
+              "totalExams": 6,
+              "subjectsCount": 6,
+              "unpaidExamsCount": 6,
+              "hasAllExamsUnlocked": false,
+              "yearExamsPrice": 250,
+              "pendingPurchaseId": null
+            }
+          ]
+        }
+      },
+      {
+        "name": "List All Exams for One Year Across All Subjects",
+        "method": "GET",
+        "path": "/national-exams/years/:year/exams",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": { "gradeLevel": "optional integer", "stream": "optional string" }
+      },
+      {
+        "name": "List Exams by Subject with Effective Access & Bundle Pricing",
+        "method": "GET",
+        "path": "/national-exams/subjects/:subjectId/exams",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": {
+          "order": "desc | asc (default desc)",
+          "gradeLevel": "optional integer",
+          "stream": "optional string"
+        },
+        "responseExample": {
+          "subject": { "id": "sub-uuid", "name": "Mathematics", "code": "MATH" },
+          "totalExams": 4,
+          "bundleOptions": {
+            "subjectBundle": {
+              "subjectId": "sub-uuid",
+              "gradeLevel": 12,
+              "hasAllExamsUnlocked": false,
+              "unpaidExamCount": 4,
+              "examsPrice": 150,
+              "hasShortNotesUnlocked": false,
+              "shortNotesPrice": 100,
+              "pendingPurchaseId": null
+            },
+            "allSubjectsBundle": {
+              "gradeLevel": 12,
+              "totalSubjects": 6,
+              "unpaidSubjectsCount": 6,
+              "hasAllExamsUnlocked": false,
+              "examsPrice": 500,
+              "hasAllShortNotesUnlocked": false,
+              "shortNotesPrice": 350,
+              "pendingPurchaseId": null
+            }
+          },
+          "exams": [
+            {
+              "id": "exam-uuid",
+              "subjectId": "sub-uuid",
+              "title": "Grade 12 Mathematics 2024",
+              "year": 2024,
+              "gradeLevel": 12,
+              "totalQuestions": 65,
+              "isPremium": true,
+              "accessType": "PREVIEW",
+              "canAccess": true,
+              "canPurchase": true,
+              "previewQuestionLimit": 5,
+              "perExamPrice": 50,
+              "subjectExamsPrice": 150,
+              "allSubjectsExamPrice": 500,
+              "shortNotesPrice": 100,
+              "allShortNotesPrice": 350,
+              "userStatus": "NOT_STARTED",
+              "actionLabel": "Start Exam"
+            }
+          ]
+        }
+      },
+      {
+        "name": "Create Bundle or Multi-Item Purchase (Recommended)",
+        "method": "POST",
+        "path": "/national-exams/purchases",
+        "headers": {
+          "Authorization": "Bearer <student_token>",
+          "Content-Type": "application/json"
+        },
+        "requestBodies": {
+          "multiExamExample": {
+            "scope": "MULTI_EXAM",
+            "examIds": ["exam-uuid-1", "exam-uuid-2"],
+            "includesExams": true,
+            "includesShortNotes": true
+          },
+          "oneOrMoreSubjectsExample": {
+            "scope": "SUBJECT",
+            "subjectIds": ["subject-uuid-1", "subject-uuid-2"],
+            "gradeLevel": 12,
+            "includesExams": true,
+            "includesShortNotes": false
+          },
+          "oneYearAllSubjectsExample": {
+            "scope": "YEAR",
+            "year": 2024,
+            "gradeLevel": 12,
+            "includesExams": true,
+            "includesShortNotes": false
+          },
+          "allSubjectsExamsOnceExample": {
+            "scope": "ALL_SUBJECTS",
+            "allSubjects": true,
+            "gradeLevel": 12,
+            "includesExams": true,
+            "includesShortNotes": false
+          },
+          "allSubjectsExamsAndNotesExample": {
+            "scope": "ALL_SUBJECTS",
+            "allSubjects": true,
+            "gradeLevel": 12,
+            "includesExams": true,
+            "includesShortNotes": true
+          }
+        },
+        "responseExample": {
+          "status": 201,
+          "body": {
+            "message": "Bundle purchase request created; access is granted after payment is confirmed",
+            "paymentRequired": true,
+            "purchase": {
+              "id": "purchase-uuid",
+              "studentId": "student-uuid",
+              "scopeLevel": "ALL_SUBJECTS",
+              "gradeLevel": 12,
+              "examIds": [],
+              "subjectIds": ["sub-1", "sub-2", "sub-3"],
+              "allSubjects": true,
+              "includesExams": true,
+              "includesShortNotes": false,
+              "amount": 500,
+              "status": "PENDING",
+              "paidAt": null
+            }
+          }
+        },
+        "errorResponses": {
+          "400": "Invalid scope or neither includesExams nor includesShortNotes selected",
+          "404": "Exam or subject not found",
+          "409": "Already unlocked/free, pricing not configured, or duplicate PENDING purchase (returns existing purchaseId)"
+        }
+      },
+      {
+        "name": "Create Single Exam Purchase (Legacy Compatible)",
+        "method": "POST",
+        "path": "/national-exams/:examId/purchases",
+        "headers": {
+          "Authorization": "Bearer <student_token>",
+          "Content-Type": "application/json"
+        },
+        "requestBody": {
+          "includesShortNotes": false
+        },
+        "responseStatus": 201
+      },
+      {
+        "name": "List Student's Exam & Bundle Purchases",
+        "method": "GET",
+        "path": "/national-exams/purchases",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "responseExample": {
+          "purchases": [
+            {
+              "id": "purchase-uuid",
+              "scopeLevel": "SUBJECT",
+              "allSubjects": false,
+              "subjectIds": ["sub-math"],
+              "examIds": [],
+              "includesExams": true,
+              "includesShortNotes": true,
+              "amount": 250,
+              "status": "PAID",
+              "paidAt": "2026-12-11T08:00:00.000Z"
+            }
+          ]
+        }
+      },
+      {
+        "name": "Start or Resume Exam Attempt",
+        "method": "POST",
+        "path": "/national-exams/:examId/start",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "error403WhenPaidAndLocked": {
+          "message": "Purchase this exam to continue.",
+          "isPurchaseRequired": true,
+          "accessType": "PAID",
+          "perExamPrice": 50,
+          "shortNotesPrice": 100
+        }
+      },
+      {
+        "name": "Retake Exam Attempt",
+        "method": "POST",
+        "path": "/national-exams/:examId/retake",
+        "headers": { "Authorization": "Bearer <student_token>" }
+      },
+      {
+        "name": "Save / Pause / Resume / Submit / Review Attempt",
+        "routes": [
+          "PUT /national-exams/attempts/:attemptId/save-progress",
+          "POST /national-exams/attempts/:attemptId/pause",
+          "POST /national-exams/attempts/:attemptId/resume",
+          "POST /national-exams/attempts/:attemptId/submit",
+          "GET /national-exams/attempts/:attemptId"
+        ]
+      }
+    ],
+    "shortNotes": [
+      {
+        "name": "Get Short Notes Pricing & Unlock Status",
+        "method": "GET",
+        "path": "/short-notes/pricing",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": {
+          "gradeLevel": "optional integer",
+          "stream": "optional string"
+        },
+        "responseExample": {
+          "gradeLevel": 12,
+          "hasAllSubjectsAccess": false,
+          "lockedSubjectsCount": 4,
+          "allShortNotesPrice": 350,
+          "pendingAllSubjectsPurchaseId": null,
+          "subjects": [
+            {
+              "subjectId": "sub-math",
+              "name": "Mathematics",
+              "code": "MATH",
+              "hasPremiumNotes": true,
+              "hasAccess": false,
+              "shortNotesPrice": 100,
+              "pendingPurchaseId": null
+            }
+          ],
+          "pendingPurchases": []
+        }
+      },
+      {
+        "name": "List Short Note Subjects with Access Status",
+        "method": "GET",
+        "path": "/short-notes/subjects",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "responseExample": {
+          "curriculumType": "High School Curriculum",
+          "studentGrade": 12,
+          "stream": "NATURAL",
+          "hasAllSubjectsAccess": false,
+          "allShortNotesPrice": 350,
+          "pendingAllSubjectsPurchaseId": null,
+          "subjects": [
+            {
+              "id": "sub-math",
+              "name": "Mathematics",
+              "totalChapters": 8,
+              "availableGrades": [9, 10, 11, 12],
+              "hasAccess": false,
+              "hasPremiumNotes": true,
+              "shortNotesPrice": 100,
+              "pendingPurchaseId": null
+            }
+          ]
+        }
+      },
+      {
+        "name": "Get Subject Short Notes Chapters & Pricing (Supports Topic Filter)",
+        "method": "GET",
+        "path": "/short-notes/subjects/:subjectId",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": {
+          "grade": "optional integer (9 | 10 | 11 | 12 for Grade 12 students)",
+          "topicId": "optional topic UUID to filter notes within chapters"
+        },
+        "responseFieldsAdded": {
+          "canReadPremiumNotes": "boolean",
+          "pricing": {
+            "shortNotesPrice": "number | null",
+            "allShortNotesPrice": "number | null",
+            "hasAllSubjectsAccess": "boolean",
+            "pendingSubjectPurchaseId": "string | null",
+            "pendingAllSubjectsPurchaseId": "string | null"
+          }
+        }
+      },
+      {
+        "name": "Filter Short Notes Across Subject, Grade, Topic & Year",
+        "method": "GET",
+        "path": "/short-notes/notes",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": {
+          "gradeLevel": "optional integer",
+          "subjectId": "optional subject UUID",
+          "topicId": "optional topic UUID",
+          "year": "optional exam year integer (matches topics tested in that year)"
+        }
+      },
+      {
+        "name": "Purchase Short Notes (Single Subject, Multiple Subjects, or All Subjects)",
+        "method": "POST",
+        "path": "/short-notes/purchases",
+        "headers": {
+          "Authorization": "Bearer <student_token>",
+          "Content-Type": "application/json"
+        },
+        "requestBodies": {
+          "singleSubjectExample": {
+            "scope": "SUBJECT",
+            "subjectId": "sub-math",
+            "gradeLevel": 12
+          },
+          "multipleSubjectsExample": {
+            "scope": "SUBJECT",
+            "subjectIds": ["sub-math", "sub-phy"],
+            "gradeLevel": 12
+          },
+          "allSubjectsOnceExample": {
+            "scope": "ALL_SUBJECTS",
+            "allSubjects": true,
+            "gradeLevel": 12
+          }
+        },
+        "responseExample": {
+          "status": 201,
+          "body": {
+            "message": "Short-notes purchase request created; access is granted after payment is confirmed",
+            "paymentRequired": true,
+            "purchase": {
+              "id": "purchase-uuid",
+              "scopeLevel": "ALL_SUBJECTS",
+              "allSubjects": true,
+              "includesExams": false,
+              "includesShortNotes": true,
+              "amount": 350,
+              "status": "PENDING"
+            }
+          }
+        }
+      },
+      {
+        "name": "List Student's Short Notes Purchases",
+        "method": "GET",
+        "path": "/short-notes/purchases",
+        "headers": { "Authorization": "Bearer <student_token>" }
+      },
+      {
+        "name": "Get Chapter Detail / Download PDF / Topic Recommendations",
+        "routes": [
+          "GET /short-notes/chapters/:chapterId",
+          "GET /short-notes/chapters/:chapterId/download",
+          "GET /short-notes/recommendations?topicId=<topicId>"
+        ],
+        "error403WhenLocked": {
+          "message": "Purchase the short-notes add-on to access this chapter.",
+          "isShortNotesPurchaseRequired": true
+        }
+      }
+    ],
+    "topicFilteringAndRecommendations": [
+      {
+        "name": "List Aligned Exam Topics for Subject/Year/Grade",
+        "method": "GET",
+        "path": "/student/subjects/:subjectId/topics",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": { "year": "optional integer", "gradeLevel": "optional integer" }
+      },
+      {
+        "name": "Filter Exam Questions by Subject, Topic, Year & Grade",
+        "method": "GET",
+        "path": "/student/questions",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": {
+          "subjectId": "required subject UUID",
+          "topicId": "optional topic UUID (provide topicId or year)",
+          "year": "optional integer",
+          "gradeLevel": "optional integer"
+        }
+      },
+      {
+        "name": "From Short Notes -> Exams: Recommended Exams & Sample Questions by Topic",
+        "method": "GET",
+        "path": "/national-exams/recommendations",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": { "topicId": "required topic UUID" }
+      },
+      {
+        "name": "From Exams -> Short Notes: Recommended Revision Notes by Topic",
+        "method": "GET",
+        "path": "/short-notes/recommendations",
+        "headers": { "Authorization": "Bearer <student_token>" },
+        "queryParams": { "topicId": "required topic UUID" }
+      }
+    ],
+    "activationKeys": [
+      {
+        "name": "Redeem School Activation Key",
+        "method": "POST",
+        "path": "/student/redeem-key",
+        "headers": {
+          "Authorization": "Bearer <student_token>",
+          "Content-Type": "application/json"
+        },
+        "requestBody": {
+          "code": "KUTA-XXXX-XXXX"
+        },
+        "notes": "Unlocks the batch's subject or allSubjects exams (and short notes if batch.includeShortNotes is true)."
+      }
+    ],
+    "superAdminManagement": [
+      {
+        "name": "List Pricing Rules, Subjects & Exams",
+        "method": "GET",
+        "path": "/super-admin/pricing",
+        "headers": { "Authorization": "Bearer <super_admin_token>" }
+      },
+      {
+        "name": "Create or Update Exam & Short Notes Business Logic Rule",
+        "method": "POST",
+        "path": "/super-admin/pricing",
+        "headers": {
+          "Authorization": "Bearer <super_admin_token>",
+          "Content-Type": "application/json"
+        },
+        "requestBody": {
+          "scopeLevel": "GRADE | SUBJECT | EXAM",
+          "gradeLevel": 12,
+          "subjectId": null,
+          "examId": null,
+          "accessType": "FREE | PAID | PREVIEW",
+          "shortNotesAccess": "FREE | PAID",
+          "perExamPrice": 50,
+          "subjectExamsPrice": 150,
+          "yearExamsPrice": 250,
+          "allSubjectsExamPrice": 500,
+          "shortNotesPrice": 100,
+          "allShortNotesPrice": 350,
+          "isActive": true
+        }
+      },
+      {
+        "name": "List Student Purchase Requests",
+        "method": "GET",
+        "path": "/super-admin/exam-purchases",
+        "headers": { "Authorization": "Bearer <super_admin_token>" },
+        "queryParams": { "status": "optional PENDING | PAID | CANCELLED" }
+      },
+      {
+        "name": "Confirm Student Purchase (Grants Access Immediately)",
+        "method": "POST",
+        "path": "/super-admin/exam-purchases/:purchaseId/confirm",
+        "headers": { "Authorization": "Bearer <super_admin_token>" }
+      },
+      {
+        "name": "Cancel Pending Student Purchase",
+        "method": "POST",
+        "path": "/super-admin/exam-purchases/:purchaseId/cancel",
+        "headers": { "Authorization": "Bearer <super_admin_token>" }
+      }
+    ]
+  }
+}

@@ -315,8 +315,13 @@ export const upsertPricingRule = async (req, res) => {
             subjectId,
             examId,
             accessType,
+            shortNotesAccess,
             perExamPrice,
+            subjectExamsPrice,
+            yearExamsPrice,
+            allSubjectsExamPrice,
             shortNotesPrice,
+            allShortNotesPrice,
             isActive = true,
         } = req.body;
 
@@ -325,6 +330,15 @@ export const upsertPricingRule = async (req, res) => {
         }
         if (!["FREE", "PAID", "PREVIEW"].includes(accessType)) {
             return res.status(400).json({ message: "accessType must be FREE, PAID, or PREVIEW" });
+        }
+
+        const resolvedShortNotesAccess = shortNotesAccess
+            ? String(shortNotesAccess).toUpperCase()
+            : shortNotesPrice !== undefined && shortNotesPrice !== null && shortNotesPrice !== "" && Number(shortNotesPrice) > 0
+              ? "PAID"
+              : "FREE";
+        if (!["FREE", "PAID"].includes(resolvedShortNotesAccess)) {
+            return res.status(400).json({ message: "shortNotesAccess must be FREE or PAID" });
         }
 
         const parsedGrade =
@@ -342,8 +356,8 @@ export const upsertPricingRule = async (req, res) => {
             return res.status(400).json({ message: "examId is required for EXAM scope" });
         }
 
-        const parsePrice = (value, fieldName) => {
-            if (accessType === "FREE") return { value: 0 };
+        const parsePrice = (value, fieldName, isFreeScope) => {
+            if (isFreeScope) return { value: 0 };
             if (value === undefined || value === null || value === "") {
                 return { value: null };
             }
@@ -354,10 +368,42 @@ export const upsertPricingRule = async (req, res) => {
             return { value: n };
         };
 
-        const examPrice = parsePrice(perExamPrice, "perExamPrice");
-        const notesPrice = parsePrice(shortNotesPrice, "shortNotesPrice");
-        if (examPrice.error) return res.status(400).json({ message: examPrice.error });
-        if (notesPrice.error) return res.status(400).json({ message: notesPrice.error });
+        const examPrice = parsePrice(perExamPrice, "perExamPrice", accessType === "FREE");
+        const subjectBundlePrice = parsePrice(
+            subjectExamsPrice,
+            "subjectExamsPrice",
+            accessType === "FREE"
+        );
+        const yearBundlePrice = parsePrice(
+            yearExamsPrice,
+            "yearExamsPrice",
+            accessType === "FREE"
+        );
+        const allSubjectsBundlePrice = parsePrice(
+            allSubjectsExamPrice,
+            "allSubjectsExamPrice",
+            accessType === "FREE"
+        );
+        const notesPrice = parsePrice(
+            shortNotesPrice,
+            "shortNotesPrice",
+            resolvedShortNotesAccess === "FREE"
+        );
+        const allNotesBundlePrice = parsePrice(
+            allShortNotesPrice,
+            "allShortNotesPrice",
+            resolvedShortNotesAccess === "FREE"
+        );
+        for (const parsed of [
+            examPrice,
+            subjectBundlePrice,
+            yearBundlePrice,
+            allSubjectsBundlePrice,
+            notesPrice,
+            allNotesBundlePrice,
+        ]) {
+            if (parsed.error) return res.status(400).json({ message: parsed.error });
+        }
 
         const payload = {
             scopeLevel,
@@ -365,12 +411,18 @@ export const upsertPricingRule = async (req, res) => {
             subjectId: subjectId || null,
             examId: examId || null,
             accessType,
+            shortNotesAccess: resolvedShortNotesAccess,
             perExamPrice: examPrice.value,
+            subjectExamsPrice: subjectBundlePrice.value,
+            yearExamsPrice: yearBundlePrice.value,
+            allSubjectsExamPrice: allSubjectsBundlePrice.value,
             shortNotesPrice: notesPrice.value,
+            allShortNotesPrice: allNotesBundlePrice.value,
             isActive: Boolean(isActive),
         };
 
         const isPaid = accessType !== "FREE" && Boolean(isActive);
+        const isShortNotesPaid = resolvedShortNotesAccess !== "FREE" && Boolean(isActive);
 
         const rule = await prisma.$transaction(async (tx) => {
             const existing = await tx.examPricingRule.findFirst({
@@ -391,13 +443,15 @@ export const upsertPricingRule = async (req, res) => {
                       data: payload,
                   });
 
-            // Keep NationalExam.isPremium in sync for existing Flutter endpoints
+            // Keep NationalExam.isPremium in sync for existing endpoints
             if (scopeLevel === "EXAM" && examId) {
                 await tx.nationalExam.update({
                     where: { id: examId },
                     data: { isPremium: isPaid },
                 });
             } else if (scopeLevel === "SUBJECT" && subjectId) {
+                const syncGrades =
+                    parsedGrade === 12 ? [9, 10, 11, 12] : parsedGrade ? [parsedGrade] : null;
                 await tx.nationalExam.updateMany({
                     where: {
                         subjectId,
@@ -405,10 +459,35 @@ export const upsertPricingRule = async (req, res) => {
                     },
                     data: { isPremium: isPaid },
                 });
+                await tx.noteChapter.updateMany({
+                    where: {
+                        subjectId,
+                        ...(syncGrades ? { gradeLevel: { in: syncGrades } } : {}),
+                    },
+                    data: { isPremium: isShortNotesPaid },
+                });
+                await tx.shortNote.updateMany({
+                    where: {
+                        chapter: {
+                            subjectId,
+                            ...(syncGrades ? { gradeLevel: { in: syncGrades } } : {}),
+                        },
+                    },
+                    data: { isPremium: isShortNotesPaid },
+                });
             } else if (scopeLevel === "GRADE" && parsedGrade) {
+                const syncGrades = parsedGrade === 12 ? [9, 10, 11, 12] : [parsedGrade];
                 await tx.nationalExam.updateMany({
                     where: { gradeLevel: parsedGrade },
                     data: { isPremium: isPaid },
+                });
+                await tx.noteChapter.updateMany({
+                    where: { gradeLevel: { in: syncGrades } },
+                    data: { isPremium: isShortNotesPaid },
+                });
+                await tx.shortNote.updateMany({
+                    where: { chapter: { gradeLevel: { in: syncGrades } } },
+                    data: { isPremium: isShortNotesPaid },
                 });
             }
 
@@ -422,6 +501,67 @@ export const upsertPricingRule = async (req, res) => {
     }
 };
 
+export const getExamPurchases = async (req, res) => {
+    try {
+        const status = req.query.status ? String(req.query.status).toUpperCase() : null;
+        const where = status && ["PENDING", "PAID", "CANCELLED"].includes(status)
+            ? { status }
+            : {};
+
+        const [purchases, subjects, exams] = await Promise.all([
+            prisma.studentExamPurchase.findMany({
+                where,
+                orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+                take: 150,
+                include: {
+                    student: {
+                        select: {
+                            id: true,
+                            email: true,
+                            studentProfile: { select: { name: true, gradeLevel: true, stream: true } },
+                        },
+                    },
+                    exam: { select: { id: true, title: true, year: true, gradeLevel: true } },
+                    subject: { select: { id: true, name: true, code: true } },
+                },
+            }),
+            prisma.examSubject.findMany({ select: { id: true, name: true } }),
+            prisma.nationalExam.findMany({ select: { id: true, title: true, year: true } }),
+        ]);
+
+        const subjectMap = new Map(subjects.map((s) => [s.id, s.name]));
+        const examMap = new Map(exams.map((e) => [e.id, `${e.title} (${e.year})`]));
+
+        res.json({
+            purchases: purchases.map((p) => {
+                const subNames = (p.subjectIds || [])
+                    .map((id) => subjectMap.get(id))
+                    .filter(Boolean);
+                const examTitles = (p.examIds || [])
+                    .map((id) => examMap.get(id))
+                    .filter(Boolean);
+
+                return {
+                    ...p,
+                    subjectNames: subNames.length
+                        ? subNames
+                        : p.subject?.name
+                          ? [p.subject.name]
+                          : [],
+                    examTitles: examTitles.length
+                        ? examTitles
+                        : p.exam
+                          ? [`${p.exam.title} (${p.exam.year})`]
+                          : [],
+                };
+            }),
+        });
+    } catch (err) {
+        console.error("Get exam purchases error:", err);
+        res.status(500).json({ message: "Failed to load exam purchases" });
+    }
+};
+
 export const confirmExamPurchase = async (req, res) => {
     try {
         const { purchaseId } = req.params;
@@ -429,6 +569,7 @@ export const confirmExamPurchase = async (req, res) => {
             where: { id: purchaseId },
             include: {
                 exam: { select: { id: true, title: true } },
+                subject: { select: { id: true, name: true } },
             },
         });
         if (!purchase) return res.status(404).json({ message: "Exam purchase not found" });
@@ -444,12 +585,37 @@ export const confirmExamPurchase = async (req, res) => {
             data: { status: "PAID", paidAt: new Date() },
         });
         res.json({
-            message: "Payment confirmed and exam access granted",
+            message: "Payment confirmed and access granted",
             purchase: updated,
         });
     } catch (err) {
         console.error("Confirm exam purchase error:", err);
         res.status(500).json({ message: "Failed to confirm exam purchase" });
+    }
+};
+
+export const cancelExamPurchase = async (req, res) => {
+    try {
+        const { purchaseId } = req.params;
+        const purchase = await prisma.studentExamPurchase.findUnique({
+            where: { id: purchaseId },
+        });
+        if (!purchase) return res.status(404).json({ message: "Purchase not found" });
+        if (purchase.status === "PAID") {
+            return res.status(409).json({ message: "Paid purchases cannot be cancelled here" });
+        }
+        if (purchase.status === "CANCELLED") {
+            return res.json({ message: "Purchase is already cancelled", purchase });
+        }
+
+        const updated = await prisma.studentExamPurchase.update({
+            where: { id: purchaseId },
+            data: { status: "CANCELLED" },
+        });
+        res.json({ message: "Purchase request cancelled", purchase: updated });
+    } catch (err) {
+        console.error("Cancel exam purchase error:", err);
+        res.status(500).json({ message: "Failed to cancel purchase" });
     }
 };
 

@@ -326,6 +326,7 @@ model ExamSubject {
   licenseBatches SchoolLicenseBatch[]
   studentAccesses StudentExamAccess[]
   examTopics      ExamTopic[]
+  purchases       StudentExamPurchase[]
 }
 
 model NationalExam {
@@ -531,6 +532,14 @@ enum PricingScope {
   EXAM
 }
 
+enum PurchaseScope {
+  EXAM
+  MULTI_EXAM
+  SUBJECT
+  YEAR
+  ALL_SUBJECTS
+}
+
 enum SchoolStatus {
   ACTIVE
   INACTIVE
@@ -558,10 +567,15 @@ model ExamPricingRule {
   subject         ExamSubject?   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   examId          String?
   exam            NationalExam?  @relation(fields: [examId], references: [id], onDelete: Cascade)
-  accessType      ExamAccessType @default(FREE)
-  perExamPrice    Float?
-  shortNotesPrice Float?
-  isActive        Boolean        @default(true)
+  accessType           ExamAccessType @default(FREE)
+  shortNotesAccess     ExamAccessType @default(FREE)
+  perExamPrice         Float?
+  subjectExamsPrice    Float?
+  yearExamsPrice       Float?
+  allSubjectsExamPrice Float?
+  shortNotesPrice      Float?
+  allShortNotesPrice   Float?
+  isActive             Boolean        @default(true)
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
@@ -645,8 +659,17 @@ model StudentExamPurchase {
   id                 String              @id @default(uuid())
   studentId          String
   student            User                @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  examId             String
-  exam               NationalExam        @relation(fields: [examId], references: [id], onDelete: Cascade)
+  scopeLevel         PurchaseScope       @default(EXAM)
+  examId             String?
+  exam               NationalExam?       @relation(fields: [examId], references: [id], onDelete: Cascade)
+  subjectId          String?
+  subject            ExamSubject?        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  gradeLevel         Int?
+  year               Int?
+  examIds            String[]            @default([])
+  subjectIds         String[]            @default([])
+  allSubjects        Boolean             @default(false)
+  includesExams      Boolean             @default(true)
   includesShortNotes Boolean             @default(false)
   amount             Float
   status             ExamPurchaseStatus  @default(PENDING)
@@ -655,6 +678,7 @@ model StudentExamPurchase {
   updatedAt          DateTime            @updatedAt
 
   @@index([studentId, examId, status])
+  @@index([studentId, status, scopeLevel, gradeLevel])
 }
 
 // ── Phase 2: Exam-to-Topic Alignment ──

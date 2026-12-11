@@ -2,6 +2,9 @@ import { prisma } from "../../prisma.js";
 
 export const PREVIEW_QUESTION_LIMIT = 5;
 
+const getMatchingShortNoteGrades = (gradeLevel) =>
+    [9, 10, 11, 12].includes(gradeLevel) ? [gradeLevel, 12] : [gradeLevel];
+
 export const selectExamPricingRule = (exam, rules) => {
     const applicableRules = rules.filter(
         (rule) =>
@@ -24,6 +27,85 @@ export const selectExamPricingRule = (exam, rules) => {
     return applicableRules[0] || null;
 };
 
+export const selectSubjectPricingRule = (subjectId, gradeLevel, rules) => {
+    const applicableRules = rules.filter(
+        (rule) =>
+            (rule.scopeLevel === "SUBJECT" &&
+                rule.subjectId === subjectId &&
+                (rule.gradeLevel === gradeLevel || rule.gradeLevel === null)) ||
+            (rule.scopeLevel === "GRADE" && rule.gradeLevel === gradeLevel)
+    );
+    const priority = (rule) => {
+        if (rule.scopeLevel === "SUBJECT" && rule.gradeLevel === gradeLevel) return 2;
+        if (rule.scopeLevel === "SUBJECT") return 1;
+        return 0;
+    };
+
+    applicableRules.sort(
+        (a, b) => priority(b) - priority(a) || b.updatedAt - a.updatedAt
+    );
+    return applicableRules[0] || null;
+};
+
+export const selectGradePricingRule = (gradeLevel, rules) => {
+    const gradeRules = rules.filter(
+        (rule) => rule.scopeLevel === "GRADE" && rule.gradeLevel === gradeLevel
+    );
+    gradeRules.sort((a, b) => b.updatedAt - a.updatedAt);
+    return gradeRules[0] || null;
+};
+
+export const selectShortNotesPricingRule = (subjectId, gradeLevel, rules) => {
+    const matchingGrades = getMatchingShortNoteGrades(gradeLevel);
+    const applicableRules = rules.filter(
+        (rule) =>
+            (rule.scopeLevel === "SUBJECT" &&
+                rule.subjectId === subjectId &&
+                (matchingGrades.includes(rule.gradeLevel) || rule.gradeLevel === null)) ||
+            (rule.scopeLevel === "GRADE" && matchingGrades.includes(rule.gradeLevel))
+    );
+    const priority = (rule) => {
+        if (rule.scopeLevel === "SUBJECT" && rule.gradeLevel === gradeLevel) return 4;
+        if (rule.scopeLevel === "SUBJECT" && matchingGrades.includes(rule.gradeLevel)) return 3;
+        if (rule.scopeLevel === "SUBJECT") return 2;
+        if (rule.scopeLevel === "GRADE" && rule.gradeLevel === gradeLevel) return 1;
+        return 0;
+    };
+
+    applicableRules.sort(
+        (a, b) => priority(b) - priority(a) || b.updatedAt - a.updatedAt
+    );
+    return applicableRules[0] || null;
+};
+
+export const isShortNotesPaidFromRules = (subjectId, gradeLevel, rules) => {
+    const rule = selectShortNotesPricingRule(subjectId, gradeLevel, rules);
+    if (!rule) return false;
+    if (rule.shortNotesAccess) {
+        return rule.shortNotesAccess === "PAID" || rule.shortNotesAccess === "PREVIEW";
+    }
+    return Number.isFinite(rule.shortNotesPrice) && rule.shortNotesPrice > 0;
+};
+
+export const getShortNotesAccessRequirement = async (subjectId, gradeLevel, db = prisma) => {
+    const matchingGrades = getMatchingShortNoteGrades(gradeLevel);
+    const rules = await db.examPricingRule.findMany({
+        where: {
+            isActive: true,
+            OR: [
+                {
+                    scopeLevel: "SUBJECT",
+                    subjectId,
+                    OR: [{ gradeLevel: { in: matchingGrades } }, { gradeLevel: null }],
+                },
+                { scopeLevel: "GRADE", gradeLevel: { in: matchingGrades } },
+            ],
+        },
+        orderBy: { updatedAt: "desc" },
+    });
+    return isShortNotesPaidFromRules(subjectId, gradeLevel, rules);
+};
+
 export const getExamPricingRule = async (exam, db = prisma) => {
     const rules = await db.examPricingRule.findMany({
         where: {
@@ -43,6 +125,60 @@ export const getExamPricingRule = async (exam, db = prisma) => {
     return selectExamPricingRule(exam, rules);
 };
 
+export const studentHasShortNotesAccess = async (
+    studentId,
+    subjectId,
+    gradeLevel,
+    db = prisma
+) => {
+    if (!studentId) return false;
+    const now = new Date();
+    const matchingGrades = getMatchingShortNoteGrades(gradeLevel);
+
+    const [schoolAccess, purchase] = await Promise.all([
+        db.studentExamAccess.findFirst({
+            where: {
+                studentId,
+                subjectId,
+                gradeLevel: { in: matchingGrades },
+                includeShortNotes: true,
+                OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+            },
+            select: { id: true },
+        }),
+        db.studentExamPurchase.findFirst({
+            where: {
+                studentId,
+                includesShortNotes: true,
+                status: "PAID",
+                OR: [
+                    { exam: { subjectId, gradeLevel: { in: matchingGrades } } },
+                    {
+                        scopeLevel: "MULTI_EXAM",
+                        subjectIds: { has: subjectId },
+                        OR: [{ gradeLevel: { in: matchingGrades } }, { gradeLevel: null }],
+                    },
+                    {
+                        scopeLevel: "SUBJECT",
+                        AND: [
+                            { OR: [{ subjectId }, { subjectIds: { has: subjectId } }] },
+                            { OR: [{ gradeLevel: { in: matchingGrades } }, { gradeLevel: null }] },
+                        ],
+                    },
+                    {
+                        AND: [
+                            { OR: [{ scopeLevel: "ALL_SUBJECTS" }, { allSubjects: true }] },
+                            { OR: [{ gradeLevel: { in: matchingGrades } }, { gradeLevel: null }] },
+                        ],
+                    },
+                ],
+            },
+            select: { id: true },
+        }),
+    ]);
+    return Boolean(schoolAccess || purchase);
+};
+
 export const getExamAccessState = async (studentId, exam, db = prisma) => {
     const rule = await getExamPricingRule(exam, db);
     const accessType = rule?.accessType || (exam.isPremium ? "PAID" : "FREE");
@@ -51,7 +187,64 @@ export const getExamAccessState = async (studentId, exam, db = prisma) => {
     const [purchase, schoolAccess] = studentId
         ? await Promise.all([
               db.studentExamPurchase.findFirst({
-                  where: { studentId, examId: exam.id, status: "PAID" },
+                  where: {
+                      studentId,
+                      status: "PAID",
+                      OR: [
+                          { examId: exam.id, includesExams: true },
+                          {
+                              includesExams: true,
+                              OR: [
+                                  { examIds: { has: exam.id } },
+                                  {
+                                      scopeLevel: "SUBJECT",
+                                      AND: [
+                                          {
+                                              OR: [
+                                                  { subjectId: exam.subjectId },
+                                                  { subjectIds: { has: exam.subjectId } },
+                                              ],
+                                          },
+                                          {
+                                              OR: [
+                                                  { gradeLevel: exam.gradeLevel },
+                                                  { gradeLevel: null },
+                                              ],
+                                          },
+                                      ],
+                                  },
+                                  {
+                                      scopeLevel: "YEAR",
+                                      AND: [
+                                          { year: exam.year },
+                                          {
+                                              OR: [
+                                                  { gradeLevel: exam.gradeLevel },
+                                                  { gradeLevel: null },
+                                              ],
+                                          },
+                                      ],
+                                  },
+                                  {
+                                      AND: [
+                                          {
+                                              OR: [
+                                                  { scopeLevel: "ALL_SUBJECTS" },
+                                                  { allSubjects: true },
+                                              ],
+                                          },
+                                          {
+                                              OR: [
+                                                  { gradeLevel: exam.gradeLevel },
+                                                  { gradeLevel: null },
+                                              ],
+                                          },
+                                      ],
+                                  },
+                              ],
+                          },
+                      ],
+                  },
                   orderBy: { paidAt: "desc" },
               }),
               db.studentExamAccess.findFirst({
@@ -67,48 +260,30 @@ export const getExamAccessState = async (studentId, exam, db = prisma) => {
           ])
         : [null, null];
 
-    const fullAccess = accessType === "FREE" || Boolean(purchase || schoolAccess);
+    const purchaseGrantsExam = Boolean(purchase) && purchase.includesExams !== false;
+    const fullAccess = accessType === "FREE" || Boolean(purchaseGrantsExam || schoolAccess);
+
+    let hasShortNotes = Boolean(purchase?.includesShortNotes || schoolAccess?.includeShortNotes);
+    if (!hasShortNotes && studentId && fullAccess) {
+        hasShortNotes = await studentHasShortNotesAccess(
+            studentId,
+            exam.subjectId,
+            exam.gradeLevel,
+            db
+        );
+    }
+
     return {
         accessType,
         fullAccess,
         questionLimit:
             !fullAccess && accessType === "PREVIEW" ? PREVIEW_QUESTION_LIMIT : null,
-        includesShortNotes: Boolean(
-            (purchase?.includesShortNotes || schoolAccess?.includeShortNotes) && fullAccess
-        ),
+        includesShortNotes: Boolean(hasShortNotes && fullAccess),
         perExamPrice: rule?.perExamPrice ?? null,
+        subjectExamsPrice: rule?.subjectExamsPrice ?? null,
+        yearExamsPrice: rule?.yearExamsPrice ?? null,
+        allSubjectsExamPrice: rule?.allSubjectsExamPrice ?? null,
         shortNotesPrice: rule?.shortNotesPrice ?? null,
+        allShortNotesPrice: rule?.allShortNotesPrice ?? null,
     };
-};
-
-export const studentHasShortNotesAccess = async (
-    studentId,
-    subjectId,
-    gradeLevel,
-    db = prisma
-) => {
-    if (!studentId) return false;
-    const now = new Date();
-    const [schoolAccess, purchase] = await Promise.all([
-        db.studentExamAccess.findFirst({
-            where: {
-                studentId,
-                subjectId,
-                gradeLevel,
-                includeShortNotes: true,
-                OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-            },
-            select: { id: true },
-        }),
-        db.studentExamPurchase.findFirst({
-            where: {
-                studentId,
-                includesShortNotes: true,
-                status: "PAID",
-                exam: { subjectId, gradeLevel },
-            },
-            select: { id: true },
-        }),
-    ]);
-    return Boolean(schoolAccess || purchase);
 };

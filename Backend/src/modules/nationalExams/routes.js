@@ -3,8 +3,12 @@ import multer from "multer";
 import {
     getExamSubjects,
     getDashboardExamSimulator,
+    getExamYears,
+    getExamsByYear,
     getExamsBySubject,
+    getExamRecommendationsByTopic,
     createExamPurchase,
+    createBundleExamPurchase,
     getStudentExamPurchases,
     startExamAttempt,
     retakeExamAttempt,
@@ -43,8 +47,12 @@ const upload = multer({
 // Student / Public Dashboard & Subjects
 router.get("/subjects", authenticateToken, getExamSubjects);
 router.get("/dashboard", authenticateToken, getDashboardExamSimulator);
+router.get("/years", authenticateToken, getExamYears);
+router.get("/years/:year/exams", authenticateToken, getExamsByYear);
+router.get("/recommendations", authenticateToken, requireRole(["STUDENT"]), getExamRecommendationsByTopic);
 router.get("/subjects/:subjectId/exams", authenticateToken, getExamsBySubject);
 router.get("/purchases", authenticateToken, requireRole(["STUDENT"]), getStudentExamPurchases);
+router.post("/purchases", authenticateToken, requireRole(["STUDENT"]), createBundleExamPurchase);
 router.post("/:examId/purchases", authenticateToken, requireRole(["STUDENT"]), createExamPurchase);
 
 // Exam taking & attempts

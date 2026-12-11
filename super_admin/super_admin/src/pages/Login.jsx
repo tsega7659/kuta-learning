@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { ShieldCheck, AlertCircle, Mail, Lock } from "lucide-react";
+import { ShieldCheck, AlertCircle, Mail, Lock, Eye, EyeOff } from "lucide-react";
 import { api } from "../api/client";
 
 export default function Login({ onLoginSuccess }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -72,13 +73,21 @@ export default function Login({ onLoginSuccess }) {
             <div className="relative">
               <Lock className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
-                type="password"
+                type={showPassword ? "text" : "password"}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-gray-200 bg-gray-50/70 pl-10 pr-3.5 py-2.5 text-xs font-medium text-gray-800 focus:outline-none focus:border-[#f26522]"
+                className="w-full rounded-xl border border-gray-200 bg-gray-50/70 pl-10 pr-10 py-2.5 text-xs font-medium text-gray-800 focus:outline-none focus:border-[#f26522]"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-gray-600 cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
           <button

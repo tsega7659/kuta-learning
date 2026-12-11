@@ -3,6 +3,10 @@ import {
     getShortNoteTopics,
     createShortNoteTopic,
     getShortNoteRecommendations,
+    getFilteredShortNotes,
+    getShortNotesPricing,
+    createShortNotesPurchase,
+    getStudentShortNotesPurchases,
     getShortNotesSubjects,
     getSubjectNoteDetails,
     getChapterDetail,
@@ -30,6 +34,10 @@ router.get(
 );
 
 // Student routes
+router.get("/notes", authenticateToken, getFilteredShortNotes);
+router.get("/pricing", authenticateToken, requireRole(["STUDENT"]), getShortNotesPricing);
+router.get("/purchases", authenticateToken, requireRole(["STUDENT"]), getStudentShortNotesPurchases);
+router.post("/purchases", authenticateToken, requireRole(["STUDENT"]), createShortNotesPurchase);
 router.get("/subjects", authenticateToken, getShortNotesSubjects);
 router.get("/subjects/:subjectId", authenticateToken, getSubjectNoteDetails);
 router.get("/chapters/:chapterId", authenticateToken, getChapterDetail);

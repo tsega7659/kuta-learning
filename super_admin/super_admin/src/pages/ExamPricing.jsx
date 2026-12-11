@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { SlidersHorizontal, X } from "lucide-react";
+import { SlidersHorizontal, X, CheckCircle2, XCircle, Receipt } from "lucide-react";
 import { api } from "../api/client";
 import StatusBadge from "../components/StatusBadge";
 
@@ -9,14 +9,31 @@ const DEFAULT_FORM = {
   subjectId: "",
   examId: "",
   accessType: "PAID",
+  shortNotesAccess: "FREE",
   perExamPrice: "",
+  subjectExamsPrice: "",
+  yearExamsPrice: "",
+  allSubjectsExamPrice: "",
   shortNotesPrice: "",
+  allShortNotesPrice: "",
+};
+
+const SCOPE_LABELS = {
+  EXAM: "Single Exam",
+  MULTI_EXAM: "Multiple Exams",
+  SUBJECT: "Subject Bundle",
+  YEAR: "Full Year Bundle",
+  ALL_SUBJECTS: "All Subjects Bundle",
 };
 
 export default function ExamPricing() {
+  const [activeView, setActiveView] = useState("pricing");
   const [rules, setRules] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [exams, setExams] = useState([]);
+  const [purchases, setPurchases] = useState([]);
+  const [purchaseFilter, setPurchaseFilter] = useState("ALL");
+  const [processingPurchaseId, setProcessingPurchaseId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -36,12 +53,16 @@ export default function ExamPricing() {
     setLoading(true);
     setError("");
     try {
-      const { data } = await api.get("/super-admin/pricing");
-      setRules(data.rules || []);
-      setSubjects(data.subjects || []);
-      setExams(data.exams || []);
+      const [pricingRes, purchasesRes] = await Promise.all([
+        api.get("/super-admin/pricing"),
+        api.get("/super-admin/exam-purchases"),
+      ]);
+      setRules(pricingRes.data.rules || []);
+      setSubjects(pricingRes.data.subjects || []);
+      setExams(pricingRes.data.exams || []);
+      setPurchases(purchasesRes.data.purchases || []);
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to load pricing rules");
+      setError(err.response?.data?.message || "Failed to load pricing & purchases");
     } finally {
       setLoading(false);
     }
@@ -113,8 +134,15 @@ export default function ExamPricing() {
       subjectId: subjectId || "",
       examId: examId || "",
       accessType: existing?.accessType || "PAID",
+      shortNotesAccess:
+        existing?.shortNotesAccess ||
+        (existing?.shortNotesPrice != null && existing.shortNotesPrice > 0 ? "PAID" : "FREE"),
       perExamPrice: existing?.perExamPrice != null ? String(existing.perExamPrice) : "",
+      subjectExamsPrice: existing?.subjectExamsPrice != null ? String(existing.subjectExamsPrice) : "",
+      yearExamsPrice: existing?.yearExamsPrice != null ? String(existing.yearExamsPrice) : "",
+      allSubjectsExamPrice: existing?.allSubjectsExamPrice != null ? String(existing.allSubjectsExamPrice) : "",
       shortNotesPrice: existing?.shortNotesPrice != null ? String(existing.shortNotesPrice) : "",
+      allShortNotesPrice: existing?.allShortNotesPrice != null ? String(existing.allShortNotesPrice) : "",
     });
     setModalOpen(true);
   };
@@ -130,8 +158,13 @@ export default function ExamPricing() {
         subjectId: form.subjectId || null,
         examId: form.examId || null,
         accessType: form.accessType,
+        shortNotesAccess: form.shortNotesAccess,
         perExamPrice: form.perExamPrice || null,
+        subjectExamsPrice: form.subjectExamsPrice || null,
+        yearExamsPrice: form.yearExamsPrice || null,
+        allSubjectsExamPrice: form.allSubjectsExamPrice || null,
         shortNotesPrice: form.shortNotesPrice || null,
+        allShortNotesPrice: form.allShortNotesPrice || null,
         isActive: true,
       });
       setModalOpen(false);
@@ -143,28 +176,82 @@ export default function ExamPricing() {
     }
   };
 
+  const handlePurchaseAction = async (purchaseId, action) => {
+    setProcessingPurchaseId(purchaseId);
+    setError("");
+    try {
+      await api.post(`/super-admin/exam-purchases/${purchaseId}/${action}`);
+      await loadPricing();
+    } catch (err) {
+      setError(err.response?.data?.message || `Failed to ${action} purchase`);
+    } finally {
+      setProcessingPurchaseId(null);
+    }
+  };
+
+  const pendingPurchasesCount = useMemo(
+    () => purchases.filter((p) => p.status === "PENDING").length,
+    [purchases]
+  );
+
+  const filteredPurchases = useMemo(() => {
+    if (purchaseFilter === "ALL") return purchases;
+    return purchases.filter((p) => p.status === purchaseFilter);
+  }, [purchases, purchaseFilter]);
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
-            Exam Business Logic &amp; Pricing Rules
+            Exam Business Logic &amp; Bundle Pricing
           </h2>
           <p className="text-xs text-slate-500">
-            Set one-time exam prices and optional short-notes add-ons at grade, subject, or exam level.
+            Configure per-exam, full-subject, and all-subjects pricing for national exams and short notes, and confirm student payments.
           </p>
         </div>
 
-        {/* Grade-level quick actions */}
-        <div className="flex items-center gap-2">
-          {[6, 8, 12].map((g) => (
+        {/* View Switcher + Grade-level quick actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 mr-2">
+            <button
+              type="button"
+              onClick={() => setActiveView("pricing")}
+              className={`px-3 py-1 text-xs font-semibold rounded cursor-pointer ${
+                activeView === "pricing"
+                  ? "bg-[#0F4C81] text-white"
+                  : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              Pricing Matrix
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView("purchases")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded cursor-pointer ${
+                activeView === "purchases"
+                  ? "bg-[#0F4C81] text-white"
+                  : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              Purchases
+              {pendingPurchasesCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#f26522] text-white text-[10px] font-bold">
+                  {pendingPurchasesCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {activeView === "pricing" && [6, 8, 12].map((g) => (
             <button
               key={g}
               onClick={() =>
                 openModal({
                   scopeLevel: "GRADE",
                   gradeLevel: g,
-                  title: `Configure Grade ${g} Pricing Rule`,
+                  title: `Configure Grade ${g} Pricing & Bundles`,
                 })
               }
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-white border border-gray-200 rounded-md hover:bg-[#edf4fa] hover:border-[#0F4C81]/30 text-[#0B3A63] cursor-pointer"
@@ -181,6 +268,231 @@ export default function ExamPricing() {
           {error}
         </div>
       )}
+
+      {activeView === "purchases" ? (
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-slate-500">Status:</span>
+              {["ALL", "PENDING", "PAID", "CANCELLED"].map((statusOption) => (
+                <button
+                  key={statusOption}
+                  type="button"
+                  onClick={() => setPurchaseFilter(statusOption)}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded border cursor-pointer ${
+                    purchaseFilter === statusOption
+                      ? "bg-[#0F4C81] text-white border-[#0F4C81]"
+                      : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {statusOption}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-slate-500">
+              Showing {filteredPurchases.length} purchase(s)
+            </span>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase">
+                    <th className="px-4 py-2.5">Student</th>
+                    <th className="px-4 py-2.5">Scope</th>
+                    <th className="px-4 py-2.5">Covers</th>
+                    <th className="px-4 py-2.5">Items</th>
+                    <th className="px-4 py-2.5 text-right">Amount (ETB)</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                        Loading student purchase requests...
+                      </td>
+                    </tr>
+                  ) : filteredPurchases.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                        No purchase requests found.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPurchases.map((p) => {
+                      const coverage = p.includesExams && p.includesShortNotes
+                        ? "Exams + Short Notes"
+                        : p.includesShortNotes
+                        ? "Short Notes Only"
+                        : "Exams Only";
+                      const itemsLabel = p.allSubjects
+                        ? `All Subjects (Grade ${p.gradeLevel || "-"})`
+                        : p.scopeLevel === "YEAR" && p.year
+                        ? `Year ${p.year} All Subjects (Grade ${p.gradeLevel || "-"})`
+                        : p.subjectNames?.length
+                        ? `${p.subjectNames.join(", ")}${p.gradeLevel ? ` · Grade ${p.gradeLevel}` : ""}`
+                        : p.examTitles?.length
+                        ? p.examTitles.join(", ")
+                        : "—";
+
+                      return (
+                        <tr key={p.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-2.5">
+                            <div className="font-semibold text-slate-900">
+                              {p.student?.studentProfile?.name || "Student"}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {p.student?.email}
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 font-medium text-slate-700">
+                            {SCOPE_LABELS[p.scopeLevel] || p.scopeLevel}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-700">{coverage}</td>
+                          <td className="px-4 py-2.5 text-slate-600 max-w-xs truncate" title={itemsLabel}>
+                            {itemsLabel}
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-slate-900">
+                            {p.amount}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <StatusBadge status={p.status} />
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            {p.status === "PENDING" ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={processingPurchaseId === p.id}
+                                  onClick={() => handlePurchaseAction(p.id, "confirm")}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded disabled:opacity-60 cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={processingPurchaseId === p.id}
+                                  onClick={() => handlePurchaseAction(p.id, "cancel")}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded border border-rose-200 disabled:opacity-60 cursor-pointer"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">
+                                {p.paidAt ? new Date(p.paidAt).toLocaleDateString() : "Closed"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Grade Bundle Summary Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[6, 8, 12].map((g) => {
+              const gRule = ruleLookup.byGrade.get(g);
+              const notesStatus = gRule?.shortNotesAccess || "FREE";
+              return (
+                <div key={g} className="bg-white border border-slate-200 rounded-lg p-3 flex items-center justify-between">
+                  <div>
+                    <div className="text-xs font-bold text-[#0B3A63]">
+                      Grade {g} Rules (Exams: {gRule?.accessType || "FREE"} · Notes: {notesStatus})
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-600">
+                      1 Year:{" "}
+                      <span className="font-semibold text-slate-900">
+                        {gRule?.yearExamsPrice != null ? `${gRule.yearExamsPrice} ETB` : "Sum"}
+                      </span>
+                      {" · "}
+                      All Exams:{" "}
+                      <span className="font-semibold text-slate-900">
+                        {gRule?.allSubjectsExamPrice != null ? `${gRule.allSubjectsExamPrice} ETB` : "Sum"}
+                      </span>
+                      {" · "}
+                      All Notes:{" "}
+                      <span className="font-semibold text-slate-900">
+                        {gRule?.allShortNotesPrice != null ? `${gRule.allShortNotesPrice} ETB` : "Sum"}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openModal({
+                        scopeLevel: "GRADE",
+                        gradeLevel: g,
+                        title: `Configure Grade ${g} Pricing & Bundles`,
+                      })
+                    }
+                    className="px-2 py-1 text-[11px] font-semibold text-[#0F4C81] hover:bg-[#edf4fa] rounded border border-[#0F4C81]/25 cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Subject-Level Rules Strip (National Exams & Short Notes per Subject) */}
+          {subjects.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-lg p-3">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-xs font-bold text-[#0B3A63]">
+                  Subject Rules (National Exams &amp; Short Notes)
+                </h3>
+                <span className="text-[11px] text-slate-500">
+                  Click a subject to set Subject Exams &amp; Short Notes access/pricing
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {subjects.map((sub) => {
+                  const g = gradeFilter !== "ALL" ? gradeFilter : "";
+                  const sRule =
+                    ruleLookup.bySubject.get(`${sub.id}:${g || "ALL"}`) ||
+                    ruleLookup.bySubject.get(`${sub.id}:12`) ||
+                    ruleLookup.bySubject.get(`${sub.id}:ALL`);
+                  const isNotesPaid = sRule?.shortNotesAccess === "PAID";
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() =>
+                        openModal({
+                          scopeLevel: "SUBJECT",
+                          gradeLevel: g,
+                          subjectId: sub.id,
+                          title: `Configure Subject Rule: ${sub.name}${g ? ` (Grade ${g})` : ""}`,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border border-slate-200 bg-slate-50 hover:bg-[#edf4fa] hover:border-[#0F4C81]/30 text-slate-800 cursor-pointer"
+                    >
+                      <span>{sub.name}</span>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                        isNotesPaid
+                          ? "bg-orange-100 text-[#d95314]"
+                          : "bg-emerald-100 text-emerald-700"
+                      }`}>
+                        Notes: {isNotesPaid ? `${sRule?.shortNotesPrice ?? "PAID"} ETB` : "FREE"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
       {/* Quick-Filter Bar */}
       <div className="bg-white border border-slate-200 rounded-lg p-3 flex flex-wrap items-center gap-3">
@@ -276,20 +588,21 @@ export default function ExamPricing() {
                 <th className="px-4 py-2.5">Stream</th>
                 <th className="px-4 py-2.5">Access</th>
                 <th className="px-4 py-2.5 text-right">Exam only (ETB)</th>
-                <th className="px-4 py-2.5 text-right">Short notes add-on (ETB)</th>
+                <th className="px-4 py-2.5 text-right">Subject Bundle (ETB)</th>
+                <th className="px-4 py-2.5 text-right">Short notes (ETB)</th>
                 <th className="px-4 py-2.5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                     Loading exam pricing matrix...
                   </td>
                 </tr>
               ) : filteredExams.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                     No exams match the selected filters.
                   </td>
                 </tr>
@@ -314,6 +627,13 @@ export default function ExamPricing() {
                           ? "0"
                           : rule?.perExamPrice != null
                           ? `${rule.perExamPrice}`
+                          : "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
+                        {accessStatus === "FREE"
+                          ? "0"
+                          : rule?.subjectExamsPrice != null
+                          ? `${rule.subjectExamsPrice}`
                           : "—"}
                       </td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
@@ -363,7 +683,7 @@ export default function ExamPricing() {
             <form onSubmit={handleSaveRule} className="p-4 space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Access Type
+                  National Exam Access
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {["FREE", "PAID", "PREVIEW"].map((t) => (
@@ -388,37 +708,142 @@ export default function ExamPricing() {
                 )}
               </div>
 
-              {form.accessType !== "FREE" && (
+              {form.scopeLevel !== "EXAM" && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Short Notes Access
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {["FREE", "PAID"].map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setForm((prev) => ({ ...prev, shortNotesAccess: t }))}
+                        className={`py-2 text-xs font-semibold rounded-md border cursor-pointer ${
+                          form.shortNotesAccess === t
+                            ? "bg-[#f26522] text-white border-[#f26522]"
+                            : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(form.accessType !== "FREE" || form.shortNotesAccess !== "FREE") && (
                 <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Exam only (ETB, one-time)
-                    </label>
-                    <input
-                      type="number"
-                      required
-                      min="0"
-                      step="0.01"
-                      value={form.perExamPrice}
-                      onChange={(e) => setForm({ ...form, perExamPrice: e.target.value })}
-                      placeholder="Required for exam purchase"
-                      className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Short-notes add-on (ETB, one-time)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={form.shortNotesPrice}
-                      onChange={(e) => setForm({ ...form, shortNotesPrice: e.target.value })}
-                      placeholder="Leave blank to disable"
-                      className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
+                  {form.accessType !== "FREE" && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Exam only (ETB, one-time)
+                      </label>
+                      <input
+                        type="number"
+                        required={form.scopeLevel === "EXAM"}
+                        min="0"
+                        step="0.01"
+                        value={form.perExamPrice}
+                        onChange={(e) => setForm({ ...form, perExamPrice: e.target.value })}
+                        placeholder="Single exam price"
+                        className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                  )}
+                  {(form.shortNotesAccess !== "FREE" || form.scopeLevel === "EXAM") && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Short notes / subject (ETB)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={form.shortNotesPrice}
+                        onChange={(e) => setForm({ ...form, shortNotesPrice: e.target.value })}
+                        placeholder="Price per subject notes"
+                        className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                  )}
+                  {form.accessType !== "FREE" &&
+                    (form.scopeLevel === "SUBJECT" || form.scopeLevel === "GRADE") && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Full subject exams (ETB)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={form.subjectExamsPrice}
+                          onChange={(e) =>
+                            setForm({ ...form, subjectExamsPrice: e.target.value })
+                          }
+                          placeholder="All exams in 1 subject"
+                          className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                    )}
+                  {form.scopeLevel === "GRADE" && (
+                    <>
+                      {form.accessType !== "FREE" && (
+                        <>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              One year all exams (ETB)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={form.yearExamsPrice}
+                              onChange={(e) =>
+                                setForm({ ...form, yearExamsPrice: e.target.value })
+                              }
+                              placeholder="All subjects for 1 year"
+                              className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              All subjects exams (ETB)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={form.allSubjectsExamPrice}
+                              onChange={(e) =>
+                                setForm({ ...form, allSubjectsExamPrice: e.target.value })
+                              }
+                              placeholder="Pay once for all subjects"
+                              className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+                        </>
+                      )}
+                      {form.shortNotesAccess !== "FREE" && (
+                        <div className="col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            All subjects short notes bundle (ETB)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={form.allShortNotesPrice}
+                            onChange={(e) =>
+                              setForm({ ...form, allShortNotesPrice: e.target.value })
+                            }
+                            placeholder="Pay once to unlock all subjects' short notes"
+                            className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               )}
 
@@ -441,6 +866,8 @@ export default function ExamPricing() {
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

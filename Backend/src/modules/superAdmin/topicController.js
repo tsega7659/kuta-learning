@@ -9,12 +9,14 @@ const normalizeTopicName = (name) =>
 // ── GET /api/super-admin/alignment/exams ──────────────────────────────────────
 export const getAlignmentExams = async (req, res) => {
     try {
-        const { gradeLevel, subjectId, status } = req.query;
+        const { gradeLevel, subjectId, status, topicId, year } = req.query;
 
         const exams = await prisma.nationalExam.findMany({
             where: {
                 ...(gradeLevel ? { gradeLevel: Number(gradeLevel) } : {}),
                 ...(subjectId ? { subjectId } : {}),
+                ...(year ? { year: Number(year) } : {}),
+                ...(topicId ? { questions: { some: { topicId } } } : {}),
             },
             orderBy: [{ gradeLevel: "asc" }, { year: "desc" }],
             include: {
@@ -27,6 +29,9 @@ export const getAlignmentExams = async (req, res) => {
             const totalQuestions = exam.questions.length;
             const taggedCount = exam.questions.filter((q) => q.topicId !== null).length;
             const untaggedCount = totalQuestions - taggedCount;
+            const topicIds = Array.from(
+                new Set(exam.questions.map((q) => q.topicId).filter(Boolean))
+            );
             let alignmentStatus = "UNTAGGED";
             if (totalQuestions > 0 && taggedCount === totalQuestions) {
                 alignmentStatus = "FULLY_TAGGED";
@@ -41,6 +46,7 @@ export const getAlignmentExams = async (req, res) => {
                 gradeLevel: exam.gradeLevel,
                 stream: exam.stream,
                 subject: exam.subject,
+                topicIds,
                 totalQuestions,
                 taggedCount,
                 untaggedCount,
@@ -72,7 +78,7 @@ export const getTopics = async (req, res) => {
             orderBy: [{ name: "asc" }],
             include: {
                 subject: { select: { id: true, name: true, code: true } },
-                _count: { select: { questions: true } },
+                _count: { select: { questions: true, notes: true } },
             },
         });
 
@@ -85,6 +91,7 @@ export const getTopics = async (req, res) => {
                 subjectId: t.subjectId,
                 subject: t.subject,
                 questionCount: t._count.questions,
+                shortNotesCount: t._count.notes,
                 createdAt: t.createdAt,
             })),
         });

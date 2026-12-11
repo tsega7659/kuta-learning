@@ -3,7 +3,15 @@ import {
     deleteLocalFiles,
     extractUploadUrlsFromText,
 } from "../../services/localStorageService.js";
-import { studentHasShortNotesAccess } from "../nationalExams/accessService.js";
+import {
+    getShortNotesAccessRequirement,
+    studentHasShortNotesAccess,
+} from "../nationalExams/accessService.js";
+import {
+    PurchaseError,
+    createStudentPurchaseRequest,
+    getShortNotesPricingSummary,
+} from "../nationalExams/purchaseService.js";
 
 // Helper to determine student's effective grade and stream
 const getStudentContext = async (req) => {
@@ -156,7 +164,8 @@ export const getShortNoteRecommendations = async (req, res) => {
             });
         }
 
-        const [canReadPremiumNotes, notes] = await Promise.all([
+        const [isPaidNotes, hasPurchasedNotes, notes] = await Promise.all([
+            getShortNotesAccessRequirement(topic.subjectId, topic.gradeLevel),
             studentHasShortNotesAccess(
                 req.user.id,
                 topic.subjectId,
@@ -184,6 +193,8 @@ export const getShortNoteRecommendations = async (req, res) => {
             }),
         ]);
 
+        const canReadPremiumNotes = !isPaidNotes || hasPurchasedNotes;
+
         res.json({
             topic: {
                 id: topic.id,
@@ -197,10 +208,8 @@ export const getShortNoteRecommendations = async (req, res) => {
                 subtitle: note.subtitle,
                 description: note.description,
                 topicId: note.topicId,
-                isPremium: note.isPremium || note.chapter.isPremium,
-                isAccessible:
-                    canReadPremiumNotes ||
-                    (!note.isPremium && !note.chapter.isPremium),
+                isPremium: isPaidNotes,
+                isAccessible: canReadPremiumNotes,
                 format: note.pdfUrl ? "PDF" : "TEXT",
                 chapter: note.chapter,
             })),
@@ -208,6 +217,216 @@ export const getShortNoteRecommendations = async (req, res) => {
     } catch (err) {
         console.error("Get short-note recommendations error:", err);
         res.status(500).json({ message: "Failed to load short-note recommendations" });
+    }
+};
+
+// ── Short Notes Purchase & Pricing ────────────────────────────────────────────
+export const getShortNotesPricing = async (req, res) => {
+    try {
+        const { gradeLevel, stream } = await getStudentContext(req);
+        const summary = await getShortNotesPricingSummary(req.user.id, gradeLevel, stream);
+        res.json(summary);
+    } catch (err) {
+        console.error("Get short-notes pricing error:", err);
+        res.status(500).json({ message: "Failed to load short-notes pricing" });
+    }
+};
+
+export const createShortNotesPurchase = async (req, res) => {
+    const studentId = req.user.id;
+    const {
+        scope,
+        allSubjects = false,
+        subjectId,
+        subjectIds,
+        gradeLevel,
+        stream,
+    } = req.body || {};
+
+    try {
+        const context = await getStudentContext(req);
+        const resolvedScope = scope
+            ? String(scope).toUpperCase()
+            : allSubjects
+              ? "ALL_SUBJECTS"
+              : "SUBJECT";
+
+        if (!["SUBJECT", "ALL_SUBJECTS"].includes(resolvedScope)) {
+            return res.status(400).json({
+                message: "Short notes purchases must target SUBJECT or ALL_SUBJECTS",
+            });
+        }
+
+        const { purchase } = await createStudentPurchaseRequest({
+            studentId,
+            scope: resolvedScope,
+            subjectId,
+            subjectIds,
+            gradeLevel: gradeLevel ?? context.gradeLevel,
+            stream: stream ?? context.stream,
+            includesExams: false,
+            includesShortNotes: true,
+        });
+
+        res.status(201).json({
+            message: "Short-notes purchase request created; access is granted after payment is confirmed",
+            purchase,
+            paymentRequired: true,
+        });
+    } catch (err) {
+        if (err instanceof PurchaseError) {
+            return res.status(err.status).json({ message: err.message, ...err.extra });
+        }
+        console.error("Create short-notes purchase error:", err);
+        res.status(500).json({ message: "Failed to create short-notes purchase" });
+    }
+};
+
+export const getStudentShortNotesPurchases = async (req, res) => {
+    try {
+        const purchases = await prisma.studentExamPurchase.findMany({
+            where: {
+                studentId: req.user.id,
+                includesShortNotes: true,
+            },
+            orderBy: { createdAt: "desc" },
+            include: {
+                exam: {
+                    select: {
+                        id: true,
+                        title: true,
+                        year: true,
+                        gradeLevel: true,
+                        subject: { select: { id: true, name: true } },
+                    },
+                },
+                subject: {
+                    select: { id: true, name: true, code: true },
+                },
+            },
+        });
+        res.json({ purchases });
+    } catch (err) {
+        console.error("Get short-notes purchases error:", err);
+        res.status(500).json({ message: "Failed to load short-notes purchases" });
+    }
+};
+
+export const getFilteredShortNotes = async (req, res) => {
+    try {
+        const studentId = req.user?.id;
+        const { gradeLevel: defaultGrade, stream } = await getStudentContext(req);
+        const rawGrade = req.query.gradeLevel || req.query.grade;
+        const selectedGrade = rawGrade ? Number(rawGrade) : null;
+        const subjectId = req.query.subjectId ? String(req.query.subjectId).trim() : null;
+        const topicId = req.query.topicId ? String(req.query.topicId).trim() : null;
+        const year = req.query.year ? Number(req.query.year) : null;
+
+        let allowedTopicIds = null;
+        if (year) {
+            const topicMatches = await prisma.examQuestion.findMany({
+                where: {
+                    topicId: { not: null },
+                    exam: {
+                        year,
+                        ...(subjectId ? { subjectId } : {}),
+                        ...(selectedGrade ? { gradeLevel: selectedGrade } : {}),
+                    },
+                },
+                distinct: ["topicId"],
+                select: { topicId: true },
+            });
+            allowedTopicIds = topicMatches.map((m) => m.topicId).filter(Boolean);
+            if (allowedTopicIds.length === 0) {
+                return res.json({
+                    filters: { gradeLevel: selectedGrade, subjectId, topicId, year },
+                    notes: [],
+                });
+            }
+        }
+
+        const effectiveTopicFilter = topicId
+            ? allowedTopicIds && !allowedTopicIds.includes(topicId)
+                ? "__NONE__"
+                : topicId
+            : allowedTopicIds
+              ? { in: allowedTopicIds }
+              : undefined;
+
+        const targetGrades = selectedGrade
+            ? [selectedGrade]
+            : defaultGrade === 12
+              ? [9, 10, 11, 12]
+              : [defaultGrade];
+
+        const notes = await prisma.shortNote.findMany({
+            where: {
+                ...(effectiveTopicFilter ? { topicId: effectiveTopicFilter } : {}),
+                chapter: {
+                    ...(subjectId ? { subjectId } : {}),
+                    gradeLevel: { in: targetGrades },
+                    OR: [{ stream: null }, { stream: "COMMON" }, { stream }],
+                },
+            },
+            orderBy: [{ chapter: { order: "asc" } }, { order: "asc" }],
+            include: {
+                topic: { select: { id: true, name: true } },
+                chapter: {
+                    select: {
+                        id: true,
+                        title: true,
+                        gradeLevel: true,
+                        subjectId: true,
+                        subject: { select: { id: true, name: true, code: true } },
+                    },
+                },
+            },
+        });
+
+        const accessCache = new Map();
+        const formatted = await Promise.all(
+            notes.map(async (note) => {
+                const key = `${note.chapter.subjectId}:${note.chapter.gradeLevel}`;
+                if (!accessCache.has(key)) {
+                    const isPaid = await getShortNotesAccessRequirement(
+                        note.chapter.subjectId,
+                        note.chapter.gradeLevel
+                    );
+                    const unlocked =
+                        req.user?.role !== "STUDENT" ||
+                        !isPaid ||
+                        (await studentHasShortNotesAccess(
+                            studentId,
+                            note.chapter.subjectId,
+                            note.chapter.gradeLevel
+                        ));
+                    accessCache.set(key, { isPaid, unlocked });
+                }
+                const { isPaid, unlocked } = accessCache.get(key);
+                return {
+                    id: note.id,
+                    title: note.title,
+                    subtitle: note.subtitle,
+                    description: note.description,
+                    topicId: note.topicId,
+                    topic: note.topic,
+                    chapter: note.chapter,
+                    isPremium: isPaid,
+                    isAccessible: unlocked,
+                    content: unlocked ? note.content : null,
+                    pdfUrl: unlocked ? note.pdfUrl : null,
+                };
+            })
+        );
+
+        res.json({
+            filters: { gradeLevel: selectedGrade, subjectId, topicId, year },
+            totalCount: formatted.length,
+            notes: formatted,
+        });
+    } catch (err) {
+        console.error("Get filtered short notes error:", err);
+        res.status(500).json({ message: "Failed to filter short notes" });
     }
 };
 
@@ -247,9 +466,18 @@ export const getShortNotesSubjects = async (req, res) => {
             }
         });
 
+        const pricingSummary =
+            req.user?.role === "STUDENT"
+                ? await getShortNotesPricingSummary(req.user.id, gradeLevel, stream)
+                : null;
+        const pricingBySubject = new Map(
+            (pricingSummary?.subjects || []).map((row) => [row.subjectId, row])
+        );
+
         const formatted = subjects.map(sub => {
             const totalChapters = sub.chapters.length;
             const gradeBadge = gradeLevel === 12 ? "Grades 9-12" : `Grade ${gradeLevel}`;
+            const pricingRow = pricingBySubject.get(sub.id);
 
             return {
                 id: sub.id,
@@ -263,6 +491,10 @@ export const getShortNotesSubjects = async (req, res) => {
                 curriculumType,
                 totalChapters,
                 availableGrades: sub.gradeLevels.filter(level => targetGradeLevels.includes(level)),
+                hasAccess: pricingRow ? pricingRow.hasAccess : true,
+                hasPremiumNotes: pricingRow ? pricingRow.hasPremiumNotes : false,
+                shortNotesPrice: pricingRow?.shortNotesPrice ?? null,
+                pendingPurchaseId: pricingRow?.pendingPurchaseId ?? null,
             };
         });
 
@@ -270,6 +502,9 @@ export const getShortNotesSubjects = async (req, res) => {
             curriculumType,
             studentGrade: gradeLevel,
             stream,
+            hasAllSubjectsAccess: pricingSummary?.hasAllSubjectsAccess ?? true,
+            allShortNotesPrice: pricingSummary?.allShortNotesPrice ?? null,
+            pendingAllSubjectsPurchaseId: pricingSummary?.pendingAllSubjectsPurchaseId ?? null,
             subjects: formatted
         });
     } catch (err) {
@@ -320,7 +555,9 @@ export const getSubjectNoteDetails = async (req, res) => {
             selectedGrade = studentGrade;
         }
 
-        // Fetch chapters for the selected grade
+        const topicId = req.query.topicId ? String(req.query.topicId).trim() : null;
+
+        // Fetch chapters for the selected grade (optionally filtered by aligned topicId)
         const chapters = await prisma.noteChapter.findMany({
             where: {
                 subjectId,
@@ -338,14 +575,17 @@ export const getSubjectNoteDetails = async (req, res) => {
                     take: 1
                 } : false,
                 notes: {
+                    ...(topicId ? { where: { topicId } } : {}),
                     orderBy: { order: "asc" },
                     include: { topic: { select: { id: true, name: true } } },
                 }
             }
         });
 
+        const isPaidNotes = await getShortNotesAccessRequirement(subjectId, selectedGrade);
         const canReadPremiumNotes =
             req.user?.role !== "STUDENT" ||
+            !isPaidNotes ||
             await studentHasShortNotesAccess(studentId, subjectId, selectedGrade);
 
         // Compute total chapter bundle download info
@@ -361,9 +601,9 @@ export const getSubjectNoteDetails = async (req, res) => {
                 order: ch.order,
                 gradeLevel: ch.gradeLevel,
                 stream: ch.stream,
-                pdfUrl: canReadPremiumNotes || !ch.isPremium ? ch.pdfUrl : null,
+                pdfUrl: canReadPremiumNotes ? ch.pdfUrl : null,
                 fileSize: ch.fileSize || "4.5 MB",
-                isPremium: ch.isPremium,
+                isPremium: isPaidNotes,
                 isRead: prog?.isRead || false,
                 readPercentage: prog?.readPercentage || 0,
                 notes: ch.notes.map(note => ({
@@ -373,22 +613,22 @@ export const getSubjectNoteDetails = async (req, res) => {
                     description: note.description,
                     topicId: note.topicId,
                     topic: note.topic,
-                    content:
-                        canReadPremiumNotes || (!ch.isPremium && !note.isPremium)
-                            ? note.content
-                            : null,
-                    pdfUrl:
-                        canReadPremiumNotes || (!ch.isPremium && !note.isPremium)
-                            ? note.pdfUrl
-                            : null,
+                    content: canReadPremiumNotes ? note.content : null,
+                    pdfUrl: canReadPremiumNotes ? note.pdfUrl : null,
                     fileSize: note.fileSize,
                     order: note.order,
                     learningObjectives: note.learningObjectives,
                     resources: note.resources,
-                    isPremium: note.isPremium
+                    isPremium: isPaidNotes
                 }))
             };
         });
+
+        const pricingSummary =
+            req.user?.role === "STUDENT"
+                ? await getShortNotesPricingSummary(studentId, selectedGrade, stream)
+                : null;
+        const subjectPricing = pricingSummary?.subjects?.find((s) => s.subjectId === subject.id);
 
         res.json({
             subject: {
@@ -402,6 +642,17 @@ export const getSubjectNoteDetails = async (req, res) => {
             selectedGrade,
             requiresGradeSelection,
             availableGrades,
+            canReadPremiumNotes,
+            pricing: pricingSummary
+                ? {
+                      shortNotesPrice: subjectPricing?.shortNotesPrice ?? null,
+                      allShortNotesPrice: pricingSummary.allShortNotesPrice,
+                      hasAllSubjectsAccess: pricingSummary.hasAllSubjectsAccess,
+                      pendingSubjectPurchaseId: subjectPricing?.pendingPurchaseId ?? null,
+                      pendingAllSubjectsPurchaseId:
+                          pricingSummary.pendingAllSubjectsPurchaseId ?? null,
+                  }
+                : null,
             totalChapters: formattedChapters.length,
             downloadAllUrl: `/api/short-notes/subjects/${subject.id}/download-all?grade=${selectedGrade}`,
             downloadAllSize: `${totalSizeMB} MB`,
@@ -441,11 +692,13 @@ export const getChapterDetail = async (req, res) => {
             return res.status(404).json({ message: "Chapter note not found" });
         }
 
+        const isPaidNotes = await getShortNotesAccessRequirement(chapter.subjectId, chapter.gradeLevel);
         const canReadPremiumNotes =
             req.user?.role !== "STUDENT" ||
+            !isPaidNotes ||
             await studentHasShortNotesAccess(studentId, chapter.subjectId, chapter.gradeLevel);
 
-        if (chapter.isPremium && !canReadPremiumNotes) {
+        if (isPaidNotes && !canReadPremiumNotes) {
             return res.status(403).json({
                 message: "Purchase the short-notes add-on to access this chapter.",
                 isShortNotesPurchaseRequired: true
@@ -467,7 +720,7 @@ export const getChapterDetail = async (req, res) => {
             resources: chapter.resources || [],
             pdfUrl: chapter.pdfUrl,
             fileSize: chapter.fileSize,
-            isPremium: chapter.isPremium,
+            isPremium: isPaidNotes,
             notes: chapter.notes.map(note => ({
                 id: note.id,
                 title: note.title,
@@ -475,13 +728,13 @@ export const getChapterDetail = async (req, res) => {
                 description: note.description,
                 topicId: note.topicId,
                 topic: note.topic,
-                content: canReadPremiumNotes || !note.isPremium ? note.content : null,
-                pdfUrl: canReadPremiumNotes || !note.isPremium ? note.pdfUrl : null,
+                content: canReadPremiumNotes ? note.content : null,
+                pdfUrl: canReadPremiumNotes ? note.pdfUrl : null,
                 fileSize: note.fileSize,
                 order: note.order,
                 learningObjectives: note.learningObjectives,
                 resources: note.resources,
-                isPremium: note.isPremium
+                isPremium: isPaidNotes
             })),
             readProgress: {
                 isRead: prog?.isRead || false,
@@ -564,7 +817,8 @@ export const downloadChapterPdf = async (req, res) => {
             return res.status(404).json({ message: "Chapter note not found" });
         }
 
-        if (chapter.isPremium) {
+        const isPaidNotes = await getShortNotesAccessRequirement(chapter.subjectId, chapter.gradeLevel);
+        if (isPaidNotes && req.user?.role === "STUDENT") {
             const canReadPremiumNotes = await studentHasShortNotesAccess(
                 req.user.id,
                 chapter.subjectId,
@@ -642,6 +896,8 @@ export const createNoteChapter = async (req, res) => {
             noteOrder = (existing._max.order ?? -1) + 1;
         }
 
+        const isPaidNotes = await getShortNotesAccessRequirement(subjectId, parsedGradeLevel);
+
         const chapter = await prisma.noteChapter.create({
             data: {
                 subjectId,
@@ -656,7 +912,7 @@ export const createNoteChapter = async (req, res) => {
                 content,
                 learningObjectives: Array.isArray(learningObjectives) ? learningObjectives : [],
                 resources: resources || [],
-                isPremium: Boolean(isPremium)
+                isPremium: isPaidNotes
             }
         });
         res.status(201).json(chapter);
@@ -719,6 +975,8 @@ export const createShortNote = async (req, res) => {
             _max: { order: true }
         });
 
+        const isPaidNotes = await getShortNotesAccessRequirement(chapter.subjectId, chapter.gradeLevel);
+
         const note = await prisma.shortNote.create({
             data: {
                 chapterId,
@@ -732,7 +990,7 @@ export const createShortNote = async (req, res) => {
                 order: (existing._max.order ?? -1) + 1,
                 learningObjectives: Array.isArray(learningObjectives) ? learningObjectives : [],
                 resources: resources || undefined,
-                isPremium: Boolean(isPremium)
+                isPremium: isPaidNotes
             }
         });
         res.status(201).json(note);
@@ -871,7 +1129,6 @@ export const updateShortNote = async (req, res) => {
                 ...(pdfUrl !== undefined && { pdfUrl: nextPdfUrl }),
                 ...(fileSize !== undefined && { fileSize: fileSize || null }),
                 ...(Array.isArray(learningObjectives) && { learningObjectives }),
-                ...(isPremium !== undefined && { isPremium: Boolean(isPremium) }),
             },
             include: { topic: { select: { id: true, name: true } } },
         });

@@ -30,9 +30,12 @@ export default function TopicAlignment() {
   // Queue state
   const [exams, setExams] = useState([]);
   const [subjects, setSubjects] = useState([]);
+  const [queueTopics, setQueueTopics] = useState([]);
   const [loadingQueue, setLoadingQueue] = useState(true);
   const [gradeFilter, setGradeFilter] = useState("ALL");
   const [subjectFilter, setSubjectFilter] = useState("ALL");
+  const [yearFilter, setYearFilter] = useState("ALL");
+  const [topicFilter, setTopicFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [error, setError] = useState("");
 
@@ -42,6 +45,7 @@ export default function TopicAlignment() {
   const [topics, setTopics] = useState([]);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [onlyUntagged, setOnlyUntagged] = useState(false);
+  const [workspaceTopicFilter, setWorkspaceTopicFilter] = useState("ALL");
 
   // Inline new topic & dropdown
   const [newTopicName, setNewTopicName] = useState("");
@@ -68,12 +72,14 @@ export default function TopicAlignment() {
     setLoadingQueue(true);
     setError("");
     try {
-      const [examsRes, pricingRes] = await Promise.all([
+      const [examsRes, pricingRes, topicsRes] = await Promise.all([
         api.get("/super-admin/alignment/exams"),
         api.get("/super-admin/pricing"),
+        api.get("/super-admin/topics"),
       ]);
       setExams(examsRes.data.exams || []);
       setSubjects(pricingRes.data.subjects || []);
+      setQueueTopics(topicsRes.data.topics || []);
     } catch (err) {
       setError(err.response?.data?.message || "Failed to load exam alignment queue");
     } finally {
@@ -85,14 +91,29 @@ export default function TopicAlignment() {
     loadQueue();
   }, []);
 
+  const availableYears = useMemo(
+    () => Array.from(new Set(exams.map((e) => e.year))).sort((a, b) => b - a),
+    [exams]
+  );
+
+  const availableQueueTopics = useMemo(() => {
+    return queueTopics.filter((t) => {
+      if (gradeFilter !== "ALL" && t.gradeLevel !== Number(gradeFilter)) return false;
+      if (subjectFilter !== "ALL" && t.subjectId !== subjectFilter) return false;
+      return true;
+    });
+  }, [queueTopics, gradeFilter, subjectFilter]);
+
   const filteredExams = useMemo(() => {
     return exams.filter((e) => {
       if (gradeFilter !== "ALL" && e.gradeLevel !== Number(gradeFilter)) return false;
       if (subjectFilter !== "ALL" && e.subject?.id !== subjectFilter) return false;
+      if (yearFilter !== "ALL" && e.year !== Number(yearFilter)) return false;
+      if (topicFilter !== "ALL" && !(e.topicIds || []).includes(topicFilter)) return false;
       if (statusFilter !== "ALL" && e.alignmentStatus !== statusFilter) return false;
       return true;
     });
-  }, [exams, gradeFilter, subjectFilter, statusFilter]);
+  }, [exams, gradeFilter, subjectFilter, yearFilter, topicFilter, statusFilter]);
 
   const openWorkspace = async (exam) => {
     setLoadingWorkspace(true);
@@ -100,6 +121,7 @@ export default function TopicAlignment() {
     setSelectedIds(new Set());
     setBulkTopicId("");
     setOnlyUntagged(false);
+    setWorkspaceTopicFilter("ALL");
     setRenamingTopicId(null);
     try {
       const [qRes, tRes] = await Promise.all([
@@ -254,9 +276,13 @@ export default function TopicAlignment() {
   };
 
   const visibleQuestions = useMemo(() => {
-    if (!onlyUntagged) return questions;
-    return questions.filter((q) => !q.topicId);
-  }, [questions, onlyUntagged]);
+    return questions.filter((q) => {
+      if (onlyUntagged) return !q.topicId;
+      if (workspaceTopicFilter === "UNTAGGED") return !q.topicId;
+      if (workspaceTopicFilter !== "ALL") return q.topicId === workspaceTopicFilter;
+      return true;
+    });
+  }, [questions, onlyUntagged, workspaceTopicFilter]);
 
   const taggedCount = useMemo(
     () => questions.filter((q) => q.topicId !== null).length,
@@ -294,11 +320,31 @@ export default function TopicAlignment() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <select
+              value={onlyUntagged ? "UNTAGGED" : workspaceTopicFilter}
+              onChange={(e) => {
+                const val = e.target.value;
+                setOnlyUntagged(val === "UNTAGGED");
+                setWorkspaceTopicFilter(val === "UNTAGGED" ? "ALL" : val);
+              }}
+              className="text-xs border border-gray-200 rounded-md px-2.5 py-1.5 bg-white font-semibold text-gray-700"
+            >
+              <option value="ALL">Filter: All Topics ({questions.length})</option>
+              <option value="UNTAGGED">Untagged Only ({questions.length - taggedCount})</option>
+              {topics.map((t) => (
+                <option key={t.id} value={t.id}>
+                  Topic: {t.name} ({t.questionCount})
+                </option>
+              ))}
+            </select>
             <button
-              onClick={() => setOnlyUntagged(false)}
+              onClick={() => {
+                setOnlyUntagged(false);
+                setWorkspaceTopicFilter("ALL");
+              }}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md border cursor-pointer ${
-                !onlyUntagged
+                !onlyUntagged && workspaceTopicFilter === "ALL"
                   ? "bg-[#0F4C81] text-white border-[#0F4C81]"
                   : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
               }`}
@@ -306,7 +352,10 @@ export default function TopicAlignment() {
               All Questions ({questions.length})
             </button>
             <button
-              onClick={() => setOnlyUntagged(true)}
+              onClick={() => {
+                setOnlyUntagged(true);
+                setWorkspaceTopicFilter("ALL");
+              }}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md border cursor-pointer ${
                 onlyUntagged
                   ? "bg-[#f26522] text-white border-[#f26522]"
@@ -614,9 +663,34 @@ export default function TopicAlignment() {
         </div>
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] font-semibold text-gray-500">Subject:</span>
-          <select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className="text-xs border border-gray-200 rounded px-2 py-1 bg-white">
+          <select
+            value={subjectFilter}
+            onChange={(e) => {
+              setSubjectFilter(e.target.value);
+              setTopicFilter("ALL");
+            }}
+            className="text-xs border border-gray-200 rounded px-2 py-1 bg-white"
+          >
             <option value="ALL">All Subjects</option>
             {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-gray-500">Year:</span>
+          <select value={yearFilter} onChange={(e) => setYearFilter(e.target.value)} className="text-xs border border-gray-200 rounded px-2 py-1 bg-white">
+            <option value="ALL">All Years</option>
+            {availableYears.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-gray-500">Topic:</span>
+          <select value={topicFilter} onChange={(e) => setTopicFilter(e.target.value)} className="text-xs border border-gray-200 rounded px-2 py-1 bg-white max-w-[200px]">
+            <option value="ALL">All Topics</option>
+            {availableQueueTopics.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} ({t.questionCount} q / {t.shortNotesCount ?? 0} notes)
+              </option>
+            ))}
           </select>
         </div>
         <div className="flex items-center gap-1.5">

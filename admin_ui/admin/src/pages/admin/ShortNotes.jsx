@@ -1392,15 +1392,9 @@ export default function AdminShortNotes() {
                                         className="mt-2 w-full rounded-xl border border-gray-200 px-3 py-3 font-normal text-gray-800 focus:border-[#0F4C81] focus:outline-none"
                                     />
                                 </label>
-                                <label className="flex items-center gap-2 text-sm font-semibold text-gray-600">
-                                    <input
-                                        type="checkbox"
-                                        checked={isPremium}
-                                        onChange={(event) => setIsPremium(event.target.checked)}
-                                        className="h-4 w-4 accent-[#0F4C81]"
-                                    />
-                                    Premium note
-                                </label>
+                                <p className="rounded-xl bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
+                                    Paid/Free access and pricing for short notes are configured by the Super Admin.
+                                </p>
                                 <button
                                     type="submit"
                                     disabled={savingNote || uploadingImage}

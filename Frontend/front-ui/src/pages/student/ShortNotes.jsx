@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { FaBookOpen, FaFilePdf, FaLock, FaXmark } from 'react-icons/fa6';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { FaBookOpen, FaCheck, FaFilePdf, FaLock, FaUnlock, FaXmark } from 'react-icons/fa6';
 import api from '../../services/api';
 import RichNoteContent from '../../components/shared/RichNoteContent';
 
@@ -13,24 +13,46 @@ export default function ShortNotes() {
     const [selectedGrade, setSelectedGrade] = useState(null);
     const [stream, setStream] = useState('');
     const [chapters, setChapters] = useState([]);
+    const [subjectDetails, setSubjectDetails] = useState(null);
+    const [allSubjectsSummary, setAllSubjectsSummary] = useState({
+        hasAllSubjectsAccess: true,
+        allShortNotesPrice: null,
+        pendingAllSubjectsPurchaseId: null,
+    });
     const [loadingSubjects, setLoadingSubjects] = useState(true);
     const [loadingChapters, setLoadingChapters] = useState(false);
     const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
     const [previewPdf, setPreviewPdf] = useState(null);
     const [loadingPdf, setLoadingPdf] = useState(false);
 
+    // Multi-subject / All-subjects short-notes purchase modal
+    const [unlockModalOpen, setUnlockModalOpen] = useState(false);
+    const [unlockMode, setUnlockMode] = useState('SELECTED'); // 'SELECTED' | 'ALL_SUBJECTS'
+    const [selectedSubjectIds, setSelectedSubjectIds] = useState([]);
+    const [submittingPurchase, setSubmittingPurchase] = useState(false);
+
+    const loadSubjects = useCallback(async () => {
+        const { data } = await api.get('/short-notes/subjects');
+        const availableSubjects = data.subjects || [];
+        setSubjects(availableSubjects);
+        setStudentGrade(data.studentGrade);
+        setSelectedGrade((prev) => prev || data.studentGrade);
+        setStream(data.stream || '');
+        setAllSubjectsSummary({
+            hasAllSubjectsAccess: data.hasAllSubjectsAccess ?? true,
+            allShortNotesPrice: data.allShortNotesPrice ?? null,
+            pendingAllSubjectsPurchaseId: data.pendingAllSubjectsPurchaseId ?? null,
+        });
+        setSubjectId((prev) => prev || availableSubjects[0]?.id || '');
+        return availableSubjects;
+    }, []);
+
     useEffect(() => {
         let current = true;
-        api.get('/short-notes/subjects')
-            .then(({ data }) => {
-                if (!current) return;
-                const availableSubjects = data.subjects || [];
-                setSubjects(availableSubjects);
-                setStudentGrade(data.studentGrade);
-                setSelectedGrade(data.studentGrade);
-                setStream(data.stream || '');
-                setSubjectId(availableSubjects[0]?.id || '');
-                setLoadingChapters(availableSubjects.length > 0);
+        loadSubjects()
+            .then((availableSubjects) => {
+                if (current) setLoadingChapters(availableSubjects.length > 0);
             })
             .catch((requestError) => {
                 if (current) setError(getErrorMessage(requestError, 'Could not load short notes.'));
@@ -42,7 +64,16 @@ export default function ShortNotes() {
         return () => {
             current = false;
         };
-    }, []);
+    }, [loadSubjects]);
+
+    const loadSubjectDetail = useCallback(async () => {
+        if (!subjectId || !selectedGrade) return;
+        const { data } = await api.get(`/short-notes/subjects/${subjectId}`, {
+            params: { gradeLevel: studentGrade, grade: selectedGrade, stream },
+        });
+        setChapters(data.chapters || []);
+        setSubjectDetails(data);
+    }, [selectedGrade, stream, studentGrade, subjectId]);
 
     useEffect(() => {
         if (!subjectId || !selectedGrade) {
@@ -54,11 +85,15 @@ export default function ShortNotes() {
             params: { gradeLevel: studentGrade, grade: selectedGrade, stream },
         })
             .then(({ data }) => {
-                if (current) setChapters(data.chapters || []);
+                if (current) {
+                    setChapters(data.chapters || []);
+                    setSubjectDetails(data);
+                }
             })
             .catch((requestError) => {
                 if (current) {
                     setChapters([]);
+                    setSubjectDetails(null);
                     setError(getErrorMessage(requestError, 'Could not load notes for this subject.'));
                 }
             })
@@ -107,6 +142,67 @@ export default function ShortNotes() {
         setError('');
     };
 
+    const lockedSubjects = useMemo(
+        () => subjects.filter((sub) => !sub.hasAccess),
+        [subjects]
+    );
+
+    const hasLockedCurrentSubject = useMemo(
+        () =>
+            subjectDetails?.canReadPremiumNotes === false &&
+            chapters.some(
+                (ch) => ch.isPremium || (ch.notes || []).some((n) => n.isPremium)
+            ),
+        [chapters, subjectDetails]
+    );
+
+    const openUnlockModal = (mode = 'SELECTED') => {
+        setError('');
+        setNotice('');
+        setUnlockMode(mode);
+        const defaultIds =
+            subjectId && lockedSubjects.some((s) => s.id === subjectId)
+                ? [subjectId]
+                : lockedSubjects.slice(0, 1).map((s) => s.id);
+        setSelectedSubjectIds(defaultIds);
+        setUnlockModalOpen(true);
+    };
+
+    const toggleSubjectSelection = (id) => {
+        setSelectedSubjectIds((prev) =>
+            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+        );
+    };
+
+    const selectedSubjectsTotal = useMemo(() => {
+        if (unlockMode === 'ALL_SUBJECTS') {
+            return allSubjectsSummary.allShortNotesPrice;
+        }
+        const chosen = lockedSubjects.filter((s) => selectedSubjectIds.includes(s.id));
+        if (chosen.length === 0) return 0;
+        if (chosen.some((s) => typeof s.shortNotesPrice !== 'number')) return null;
+        return chosen.reduce((sum, s) => sum + s.shortNotesPrice, 0);
+    }, [allSubjectsSummary.allShortNotesPrice, lockedSubjects, selectedSubjectIds, unlockMode]);
+
+    const handlePurchaseSubmit = async () => {
+        setError('');
+        setSubmittingPurchase(true);
+        try {
+            const payload =
+                unlockMode === 'ALL_SUBJECTS'
+                    ? { scope: 'ALL_SUBJECTS', allSubjects: true, gradeLevel: studentGrade, stream }
+                    : { scope: 'SUBJECT', subjectIds: selectedSubjectIds, gradeLevel: studentGrade, stream };
+            const { data } = await api.post('/short-notes/purchases', payload);
+            setUnlockModalOpen(false);
+            setNotice(data.message || 'Purchase request submitted. Access unlocks once payment is confirmed.');
+            await Promise.all([loadSubjects(), loadSubjectDetail()]);
+        } catch (requestError) {
+            setError(getErrorMessage(requestError, 'Could not submit short-notes purchase request.'));
+        } finally {
+            setSubmittingPurchase(false);
+        }
+    };
+
     const hasNotes = chapters.some((chapter) => chapter.notes?.length);
 
     return (
@@ -127,6 +223,54 @@ export default function ShortNotes() {
                 <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
                     {error}
                 </div>
+            )}
+
+            {notice && (
+                <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+                    {notice}
+                </div>
+            )}
+
+            {!loadingSubjects && (!allSubjectsSummary.hasAllSubjectsAccess || hasLockedCurrentSubject) && (
+                <section className="mb-4 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <h2 className="flex items-center gap-2 text-sm font-black text-[#0c3b6b]">
+                                <FaLock className="text-amber-600" />
+                                Unlock Paid Short Notes
+                            </h2>
+                            <p className="mt-1 text-xs font-medium text-gray-700">
+                                Buy one or multiple subjects at once, or pay once to unlock short notes for all subjects.
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            {lockedSubjects.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => openUnlockModal('SELECTED')}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-extrabold text-[#0c3b6b] border border-[#0c3b6b]/20 hover:bg-[#edf4fa]"
+                                >
+                                    <FaUnlock className="h-3.5 w-3.5 text-[#f26522]" />
+                                    Buy Selected Subjects
+                                </button>
+                            )}
+                            {!allSubjectsSummary.hasAllSubjectsAccess && (
+                                <button
+                                    type="button"
+                                    disabled={Boolean(allSubjectsSummary.pendingAllSubjectsPurchaseId)}
+                                    onClick={() => openUnlockModal('ALL_SUBJECTS')}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#f26522] px-3 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-[#d95314] disabled:opacity-60"
+                                >
+                                    {allSubjectsSummary.pendingAllSubjectsPurchaseId
+                                        ? 'All-Subjects Payment Pending'
+                                        : allSubjectsSummary.allShortNotesPrice != null
+                                          ? `Unlock All Subjects (${allSubjectsSummary.allShortNotesPrice} ETB)`
+                                          : 'Unlock All Subjects'}
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                </section>
             )}
 
             {studentGrade === 12 && (
@@ -250,6 +394,131 @@ export default function ShortNotes() {
                             </button>
                         </header>
                         <iframe title={previewPdf.title} src={previewPdf.url} className="min-h-0 w-full flex-1" />
+                    </section>
+                </div>
+            )}
+
+            {unlockModalOpen && (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-3">
+                    <section
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Unlock short notes"
+                        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl"
+                    >
+                        <header className="flex items-center justify-between border-b border-gray-100 px-4 py-3">
+                            <h2 className="text-base font-black text-[#0c3b6b]">Unlock Short Notes</h2>
+                            <button
+                                type="button"
+                                onClick={() => setUnlockModalOpen(false)}
+                                aria-label="Close unlock dialog"
+                                className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+                            >
+                                <FaXmark />
+                            </button>
+                        </header>
+
+                        <div className="space-y-4 p-4">
+                            <div className="grid grid-cols-2 gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setUnlockMode('SELECTED')}
+                                    className={`rounded-xl border px-3 py-2 text-xs font-extrabold ${
+                                        unlockMode === 'SELECTED'
+                                            ? 'border-[#0c3b6b] bg-[#0c3b6b] text-white'
+                                            : 'border-gray-200 bg-gray-50 text-gray-700'
+                                    }`}
+                                >
+                                    Select Subjects
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setUnlockMode('ALL_SUBJECTS')}
+                                    className={`rounded-xl border px-3 py-2 text-xs font-extrabold ${
+                                        unlockMode === 'ALL_SUBJECTS'
+                                            ? 'border-[#0c3b6b] bg-[#0c3b6b] text-white'
+                                            : 'border-gray-200 bg-gray-50 text-gray-700'
+                                    }`}
+                                >
+                                    All Subjects Once
+                                </button>
+                            </div>
+
+                            {unlockMode === 'ALL_SUBJECTS' ? (
+                                <div className="rounded-xl border border-orange-100 bg-orange-50/70 p-3 text-xs text-gray-700">
+                                    <p className="font-bold text-[#0c3b6b]">
+                                        One-time unlock for all subjects in your grade
+                                    </p>
+                                    <p className="mt-1">
+                                        Covers all {lockedSubjects.length} locked subject(s).
+                                    </p>
+                                    <p className="mt-2 text-sm font-black text-[#f26522]">
+                                        {allSubjectsSummary.allShortNotesPrice != null
+                                            ? `Total: ${allSubjectsSummary.allShortNotesPrice} ETB`
+                                            : 'Pricing not yet configured for all subjects'}
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+                                    {lockedSubjects.map((sub) => {
+                                        const checked = selectedSubjectIds.includes(sub.id);
+                                        return (
+                                            <button
+                                                key={sub.id}
+                                                type="button"
+                                                onClick={() => toggleSubjectSelection(sub.id)}
+                                                className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left text-xs ${
+                                                    checked
+                                                        ? 'border-[#0c3b6b] bg-[#edf4fa]'
+                                                        : 'border-gray-200 bg-white'
+                                                }`}
+                                            >
+                                                <span className="flex items-center gap-2 font-bold text-gray-800">
+                                                    <span
+                                                        className={`flex h-4 w-4 items-center justify-center rounded border ${
+                                                            checked
+                                                                ? 'border-[#0c3b6b] bg-[#0c3b6b] text-white'
+                                                                : 'border-gray-300 bg-white'
+                                                        }`}
+                                                    >
+                                                        {checked && <FaCheck className="h-2.5 w-2.5" />}
+                                                    </span>
+                                                    {sub.name}
+                                                </span>
+                                                <span className="font-extrabold text-[#0c3b6b]">
+                                                    {sub.pendingPurchaseId
+                                                        ? 'Pending'
+                                                        : typeof sub.shortNotesPrice === 'number'
+                                                          ? `${sub.shortNotesPrice} ETB`
+                                                          : 'Unpriced'}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
+
+                            <div className="flex items-center justify-between border-t border-gray-100 pt-3">
+                                <div className="text-xs font-bold text-gray-600">
+                                    Total:{' '}
+                                    <span className="text-sm font-black text-[#0c3b6b]">
+                                        {selectedSubjectsTotal != null ? `${selectedSubjectsTotal} ETB` : '—'}
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={
+                                        submittingPurchase ||
+                                        selectedSubjectsTotal == null ||
+                                        (unlockMode === 'SELECTED' && selectedSubjectIds.length === 0)
+                                    }
+                                    onClick={handlePurchaseSubmit}
+                                    className="rounded-xl bg-[#f26522] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#d95314] disabled:opacity-50"
+                                >
+                                    {submittingPurchase ? 'Requesting...' : 'Request Purchase'}
+                                </button>
+                            </div>
+                        </div>
                     </section>
                 </div>
             )}
