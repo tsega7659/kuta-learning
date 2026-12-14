@@ -1,0 +1,230 @@
+{
+  "title": "Kuta Learning Mobile App - Custom Filtered Exams & Profile Access Notice APIs",
+  "version": "2.2.0",
+  "baseUrl": "{{BASE_URL}}/api",
+  "authentication": {
+    "type": "Bearer JWT",
+    "header": "Authorization: Bearer <token>",
+    "note": "Custom exam routes require role STUDENT."
+  },
+  "endpoints": {
+    "customFilteredExams": [
+      {
+        "name": "Start Custom Filtered Exam",
+        "method": "POST",
+        "path": "/student/custom-exams/start",
+        "headers": {
+          "Authorization": "Bearer <student_token>",
+          "Content-Type": "application/json"
+        },
+        "requestBody": {
+          "subjectId": "required subject UUID",
+          "topicId": "optional topic UUID (provide topicId or year)",
+          "year": "optional integer (e.g. 2024)",
+          "gradeLevel": "optional integer (e.g. 12)",
+          "limit": "optional positive integer (max questions to include)",
+          "shuffle": "optional boolean (default false)",
+          "durationMinutes": "optional positive integer (null for untimed)",
+          "passingScore": "optional integer 0-100 (default 50)",
+          "title": "optional custom title string"
+        },
+        "responseExample": {
+          "status": 201,
+          "body": {
+            "attemptId": "attempt-uuid",
+            "status": "IN_PROGRESS",
+            "title": "Mathematics · Calculus · 2024 · Grade 12",
+            "filters": {
+              "subjectId": "subject-uuid",
+              "topicId": "topic-uuid",
+              "year": 2024,
+              "gradeLevel": 12
+            },
+            "subject": { "id": "subject-uuid", "name": "Mathematics", "code": "MATH" },
+            "topic": { "id": "topic-uuid", "name": "Calculus" },
+            "totalQuestions": 15,
+            "lockedExamsCount": 0,
+            "durationMinutes": 30,
+            "timeRemainingSeconds": 1800,
+            "passingScore": 50,
+            "questions": [
+              {
+                "id": "question-uuid",
+                "examId": "exam-uuid",
+                "topicId": "topic-uuid",
+                "topic": { "id": "topic-uuid", "name": "Calculus" },
+                "exam": { "id": "exam-uuid", "title": "Math 2024", "year": 2024, "gradeLevel": 12, "subjectId": "subject-uuid" },
+                "type": "SINGLE_CHOICE",
+                "text": "Find the derivative...",
+                "resourceUrl": null,
+                "order": 1,
+                "options": [
+                  { "id": "opt-uuid", "questionId": "question-uuid", "text": "2x", "imageUrl": null, "order": 1 }
+                ]
+              }
+            ]
+          }
+        },
+        "errorResponses": {
+          "400": "Missing subjectId or neither topicId nor year provided",
+          "403": "All matching questions belong to locked PAID exams ({ isPurchaseRequired: true, lockedExamsCount })",
+          "404": "Subject not found or no questions match the filters"
+        }
+      },
+      {
+        "name": "Submit Custom Filtered Exam",
+        "method": "POST",
+        "path": "/student/custom-exams/:attemptId/submit",
+        "headers": {
+          "Authorization": "Bearer <student_token>",
+          "Content-Type": "application/json"
+        },
+        "requestBody": {
+          "answers": [
+            {
+              "questionId": "question-uuid",
+              "selectedOptionId": "opt-uuid",
+              "textResponse": null
+            }
+          ],
+          "timeRemainingSeconds": 1120
+        },
+        "responseExample": {
+          "status": 200,
+          "body": {
+            "attemptId": "attempt-uuid",
+            "status": "SUBMITTED",
+            "title": "Mathematics · Calculus · 2024 · Grade 12",
+            "subject": { "id": "subject-uuid", "name": "Mathematics", "code": "MATH" },
+            "topic": { "id": "topic-uuid", "name": "Calculus" },
+            "topicId": "topic-uuid",
+            "year": 2024,
+            "gradeLevel": 12,
+            "score": 12,
+            "maxScore": 15,
+            "correctAnswers": 12,
+            "incorrectAnswers": 3,
+            "accuracyPercentage": 80,
+            "passed": true,
+            "passingScore": 50,
+            "submittedAt": "2026-12-14T08:30:00.000Z",
+            "review": [
+              {
+                "questionId": "question-uuid",
+                "text": "Find the derivative...",
+                "resourceUrl": null,
+                "topicId": "topic-uuid",
+                "topic": { "id": "topic-uuid", "name": "Calculus" },
+                "exam": { "id": "exam-uuid", "title": "Math 2024", "year": 2024 },
+                "selectedOptionId": "opt-uuid",
+                "textResponse": null,
+                "isCorrect": true,
+                "correctOptionIds": ["opt-uuid"],
+                "explanation": "Power rule explanation...",
+                "explanationImageUrl": null,
+                "options": [
+                  { "id": "opt-uuid", "questionId": "question-uuid", "text": "2x", "isCorrect": true, "imageUrl": null, "order": 1 }
+                ]
+              }
+            ]
+          }
+        },
+        "errorResponses": {
+          "404": "Custom exam attempt not found",
+          "409": "This custom exam has already been submitted"
+        }
+      },
+      {
+        "name": "List Custom Filtered Exam History",
+        "method": "GET",
+        "path": "/student/custom-exams/history",
+        "headers": {
+          "Authorization": "Bearer <student_token>"
+        },
+        "queryParams": {
+          "subjectId": "optional subject UUID",
+          "topicId": "optional topic UUID",
+          "gradeLevel": "optional integer",
+          "status": "optional IN_PROGRESS | SUBMITTED",
+          "limit": "optional integer (default 50, max 100)"
+        },
+        "responseExample": {
+          "status": 200,
+          "body": {
+            "totalCount": 1,
+            "attempts": [
+              {
+                "id": "attempt-uuid",
+                "title": "Mathematics · Calculus · 2024 · Grade 12",
+                "subjectId": "subject-uuid",
+                "subject": { "id": "subject-uuid", "name": "Mathematics", "code": "MATH" },
+                "topicId": "topic-uuid",
+                "topic": { "id": "topic-uuid", "name": "Calculus" },
+                "year": 2024,
+                "gradeLevel": 12,
+                "status": "SUBMITTED",
+                "totalQuestions": 15,
+                "score": 12,
+                "maxScore": 15,
+                "correctAnswers": 12,
+                "incorrectAnswers": 3,
+                "accuracyPercentage": 80,
+                "passed": true,
+                "startedAt": "2026-12-14T08:15:00.000Z",
+                "submittedAt": "2026-12-14T08:30:00.000Z"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "Get Single Custom Filtered Exam Attempt (Resume or Review)",
+        "method": "GET",
+        "path": "/student/custom-exams/:attemptId",
+        "headers": {
+          "Authorization": "Bearer <student_token>"
+        },
+        "notes": "Returns sanitized questions without answers when status=IN_PROGRESS, or full questions with studentAnswer, isCorrect, and explanations when status=SUBMITTED."
+      }
+    ],
+    "updatedProfileEndpoint": [
+      {
+        "name": "Update Profile (Includes Grade/Stream Access Preservation Notice)",
+        "method": "PUT",
+        "path": "/auth/profile",
+        "headers": {
+          "Authorization": "Bearer <student_token>",
+          "Content-Type": "application/json"
+        },
+        "requestBody": {
+          "name": "optional string",
+          "avatarUrl": "optional string",
+          "gradeLevel": "optional integer (1-12)",
+          "stream": "optional NATURAL | SOCIAL | null"
+        },
+        "responseExample": {
+          "status": 200,
+          "body": {
+            "message": "Profile updated successfully",
+            "profile": {
+              "id": "profile-uuid",
+              "userId": "user-uuid",
+              "name": "Abebe",
+              "gradeLevel": 8,
+              "stream": null,
+              "isPremium": false,
+              "onboardingCompleted": true,
+              "avatarUrl": null
+            },
+            "accessPreserved": true,
+            "hasActivePaidOrLicensedAccess": true,
+            "previousGradeLevel": 12,
+            "previousStream": "NATURAL",
+            "accessNotice": "Your existing paid purchases, school licenses, and previous grade attempt history remain safely preserved on your account if you switch back."
+          }
+        },
+        "notes": "accessPreserved, hasActivePaidOrLicensedAccess, previousGradeLevel, previousStream, and accessNotice are included whenever gradeLevel or stream changes."
+      }
+    ]
+  }
+}

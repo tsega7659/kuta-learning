@@ -53,6 +53,7 @@ model User {
   redeemedKeys     ActivationKey[]       @relation("RedeemedActivationKeys")
   examAccesses     StudentExamAccess[]
   examPurchases    StudentExamPurchase[]
+  customExamAttempts CustomExamAttempt[]
 }
 
 model StudentProfile {
@@ -327,6 +328,7 @@ model ExamSubject {
   studentAccesses StudentExamAccess[]
   examTopics      ExamTopic[]
   purchases       StudentExamPurchase[]
+  customExamAttempts CustomExamAttempt[]
 }
 
 model NationalExam {
@@ -370,6 +372,7 @@ model ExamQuestion {
 
   options     ExamQuestionOption[]
   answers     NationalExamAnswer[]
+  customAnswers CustomExamAnswer[]
 
   @@unique([examId, order])
   @@index([topicId])
@@ -384,6 +387,7 @@ model ExamQuestionOption {
   imageUrl   String?
   order      Int
   answers    NationalExamAnswer[]
+  customAnswers CustomExamAnswer[]
 
   @@unique([questionId, order])
 }
@@ -694,7 +698,55 @@ model ExamTopic {
   updatedAt      DateTime       @updatedAt
   questions      ExamQuestion[]
   notes          ShortNote[]
+  customExamAttempts CustomExamAttempt[]
 
   @@unique([gradeLevel, subjectId, normalizedName])
   @@index([gradeLevel, subjectId])
+}
+
+model CustomExamAttempt {
+  id                   String             @id @default(uuid())
+  studentId            String
+  student              User               @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId            String
+  subject              ExamSubject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  gradeLevel           Int?
+  topicId              String?
+  topic                ExamTopic?         @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  year                 Int?
+  title                String?
+  questionIds          String[]           @default([])
+  status               ExamAttemptStatus  @default(IN_PROGRESS)
+  score                Int                @default(0)
+  maxScore             Int                @default(0)
+  correctAnswers       Int                @default(0)
+  incorrectAnswers     Int                @default(0)
+  accuracyPercentage   Float              @default(0)
+  passed               Boolean            @default(false)
+  passingScore         Int                @default(50)
+  durationMinutes      Int?
+  timeRemainingSeconds Int?
+  startedAt            DateTime           @default(now())
+  submittedAt          DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  answers              CustomExamAnswer[]
+
+  @@index([studentId, status, createdAt])
+  @@index([studentId, subjectId])
+}
+
+model CustomExamAnswer {
+  id               String              @id @default(uuid())
+  attemptId        String
+  attempt          CustomExamAttempt   @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId       String
+  question         ExamQuestion        @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  selectedOptionId String?
+  selectedOption   ExamQuestionOption? @relation(fields: [selectedOptionId], references: [id], onDelete: SetNull)
+  textResponse     String?
+  isCorrect        Boolean             @default(false)
+
+  @@unique([attemptId, questionId])
 }

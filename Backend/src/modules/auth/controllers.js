@@ -647,9 +647,10 @@ export const updateProfile = async (req, res) => {
             }
         }
 
-        const existingProfile = avatarUrl !== undefined
-            ? await prisma.studentProfile.findUnique({ where: { userId: req.user.id }, select: { avatarUrl: true } })
-            : null;
+        const existingProfile = await prisma.studentProfile.findUnique({
+            where: { userId: req.user.id },
+            select: { avatarUrl: true, gradeLevel: true, stream: true },
+        });
 
         const profile = await prisma.studentProfile.update({
             where: { userId: req.user.id },
@@ -660,9 +661,42 @@ export const updateProfile = async (req, res) => {
             await deleteLocalFile(existingProfile.avatarUrl);
         }
 
+        const gradeOrStreamChanged =
+            (gradeLevel !== undefined && existingProfile?.gradeLevel !== profile.gradeLevel) ||
+            (stream !== undefined && existingProfile?.stream !== profile.stream);
+
+        let hasActivePaidOrLicensedAccess = false;
+        if (gradeOrStreamChanged) {
+            const now = new Date();
+            const [paidPurchase, activeLicense] = await Promise.all([
+                prisma.studentExamPurchase.findFirst({
+                    where: { studentId: req.user.id, status: "PAID" },
+                    select: { id: true },
+                }),
+                prisma.studentExamAccess.findFirst({
+                    where: {
+                        studentId: req.user.id,
+                        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+                    },
+                    select: { id: true },
+                }),
+            ]);
+            hasActivePaidOrLicensedAccess = Boolean(paidPurchase || activeLicense);
+        }
+
         res.json({
             message: "Profile updated successfully",
             profile,
+            ...(gradeOrStreamChanged && {
+                accessPreserved: true,
+                hasActivePaidOrLicensedAccess,
+                previousGradeLevel: existingProfile?.gradeLevel ?? null,
+                previousStream: existingProfile?.stream ?? null,
+                ...(hasActivePaidOrLicensedAccess && {
+                    accessNotice:
+                        "Your existing paid purchases, school licenses, and previous grade attempt history remain safely preserved on your account if you switch back.",
+                }),
+            }),
         });
     } catch (err) {
         console.error(err);
