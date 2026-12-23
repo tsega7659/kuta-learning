@@ -176,6 +176,14 @@ export const updateTopic = async (req, res) => {
                     where: { topicId: current.id },
                     data: { topicId: target.id },
                 });
+                await tx.shortNote.updateMany({
+                    where: { topicId: current.id },
+                    data: { topicId: target.id },
+                });
+                await tx.customExamAttempt.updateMany({
+                    where: { topicId: current.id },
+                    data: { topicId: target.id },
+                });
                 await tx.examTopic.delete({ where: { id: current.id } });
             });
             return res.json({ message: `Merged into "${target.name}"`, topic: target, merged: true });

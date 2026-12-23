@@ -166,6 +166,11 @@ export const studentHasShortNotesAccess = async (
                         ],
                     },
                     {
+                        scopeLevel: "YEAR",
+                        subjectIds: { has: subjectId },
+                        OR: [{ gradeLevel: { in: matchingGrades } }, { gradeLevel: null }],
+                    },
+                    {
                         AND: [
                             { OR: [{ scopeLevel: "ALL_SUBJECTS" }, { allSubjects: true }] },
                             { OR: [{ gradeLevel: { in: matchingGrades } }, { gradeLevel: null }] },
@@ -264,7 +269,7 @@ export const getExamAccessState = async (studentId, exam, db = prisma) => {
     const fullAccess = accessType === "FREE" || Boolean(purchaseGrantsExam || schoolAccess);
 
     let hasShortNotes = Boolean(purchase?.includesShortNotes || schoolAccess?.includeShortNotes);
-    if (!hasShortNotes && studentId && fullAccess) {
+    if (!hasShortNotes && studentId) {
         hasShortNotes = await studentHasShortNotesAccess(
             studentId,
             exam.subjectId,
@@ -278,7 +283,7 @@ export const getExamAccessState = async (studentId, exam, db = prisma) => {
         fullAccess,
         questionLimit:
             !fullAccess && accessType === "PREVIEW" ? PREVIEW_QUESTION_LIMIT : null,
-        includesShortNotes: Boolean(hasShortNotes && fullAccess),
+        includesShortNotes: Boolean(hasShortNotes),
         perExamPrice: rule?.perExamPrice ?? null,
         subjectExamsPrice: rule?.subjectExamsPrice ?? null,
         yearExamsPrice: rule?.yearExamsPrice ?? null,

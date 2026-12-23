@@ -149,19 +149,23 @@ export const getExamBundleSummary = async (studentId, subjectId, gradeLevel, str
                   },
               })
             : [],
-        studentId ? studentHasShortNotesAccess(studentId, subjectId, gradeLevel, db) : false,
+        studentId && subjectId
+            ? studentHasShortNotesAccess(studentId, subjectId, gradeLevel, db)
+            : false,
     ]);
 
-    const subjectRule = selectSubjectPricingRule(subjectId, gradeLevel, activeRules);
+    const subjectRule = subjectId ? selectSubjectPricingRule(subjectId, gradeLevel, activeRules) : null;
     const gradeRule = selectGradePricingRule(gradeLevel, activeRules);
-    const subjectExamBundle = await computeSubjectExamBundle(
-        studentId,
-        subjectId,
-        gradeLevel,
-        stream,
-        activeRules,
-        db
-    );
+    const subjectExamBundle = subjectId
+        ? await computeSubjectExamBundle(
+              studentId,
+              subjectId,
+              gradeLevel,
+              stream,
+              activeRules,
+              db
+          )
+        : null;
 
     const allSubjectExamBundles = await Promise.all(
         subjects.map((sub) =>
@@ -200,13 +204,15 @@ export const getExamBundleSummary = async (studentId, subjectId, gradeLevel, str
               ? 0
               : null;
 
-    const pendingSubjectPurchase = pendingPurchases.find(
-        (p) =>
-            p.scopeLevel === "SUBJECT" &&
-            p.includesExams &&
-            (p.gradeLevel === gradeLevel || p.gradeLevel === null) &&
-            (p.subjectId === subjectId || (p.subjectIds || []).includes(subjectId))
-    );
+    const pendingSubjectPurchase = subjectId
+        ? pendingPurchases.find(
+              (p) =>
+                  p.scopeLevel === "SUBJECT" &&
+                  p.includesExams &&
+                  (p.gradeLevel === gradeLevel || p.gradeLevel === null) &&
+                  (p.subjectId === subjectId || (p.subjectIds || []).includes(subjectId))
+          )
+        : null;
     const pendingAllSubjectsPurchase = pendingPurchases.find(
         (p) =>
             (p.scopeLevel === "ALL_SUBJECTS" || p.allSubjects) &&
@@ -215,16 +221,18 @@ export const getExamBundleSummary = async (studentId, subjectId, gradeLevel, str
     );
 
     return {
-        subjectBundle: {
-            subjectId,
-            gradeLevel,
-            hasAllExamsUnlocked: !subjectExamBundle.hasUnpaidExams,
-            unpaidExamCount: subjectExamBundle.unpaidExamCount,
-            examsPrice: subjectExamBundle.price,
-            hasShortNotesUnlocked: hasNotesAccess,
-            shortNotesPrice: subjectRule?.shortNotesPrice ?? null,
-            pendingPurchaseId: pendingSubjectPurchase?.id || null,
-        },
+        subjectBundle: subjectId && subjectExamBundle
+            ? {
+                  subjectId,
+                  gradeLevel,
+                  hasAllExamsUnlocked: !subjectExamBundle.hasUnpaidExams,
+                  unpaidExamCount: subjectExamBundle.unpaidExamCount,
+                  examsPrice: subjectExamBundle.price,
+                  hasShortNotesUnlocked: hasNotesAccess,
+                  shortNotesPrice: subjectRule?.shortNotesPrice ?? null,
+                  pendingPurchaseId: pendingSubjectPurchase?.id || null,
+              }
+            : null,
         allSubjectsBundle: {
             gradeLevel,
             totalSubjects: subjects.length,
@@ -503,7 +511,12 @@ export const createStudentPurchaseRequest = async (
             });
         }
 
-        if (includesShortNotes && !Number.isFinite(access.shortNotesPrice)) {
+        const isPaidNotes = isShortNotesPaidFromRules(exam.subjectId, exam.gradeLevel, activeRules);
+        const notesRule = selectShortNotesPricingRule(exam.subjectId, exam.gradeLevel, activeRules);
+        const effectiveNotesPrice = notesRule?.shortNotesPrice ?? access.shortNotesPrice;
+        const chargeNotes = Boolean(includesShortNotes && isPaidNotes && !access.includesShortNotes);
+
+        if (chargeNotes && !Number.isFinite(effectiveNotesPrice)) {
             throw new PurchaseError(409, "Short notes pricing is not configured for this exam");
         }
         if (!access.fullAccess && includesExams && !Number.isFinite(access.perExamPrice)) {
@@ -512,7 +525,7 @@ export const createStudentPurchaseRequest = async (
 
         const amount =
             (access.fullAccess || !includesExams ? 0 : access.perExamPrice) +
-            (includesShortNotes && !access.includesShortNotes ? access.shortNotesPrice : 0);
+            (chargeNotes ? effectiveNotesPrice : 0);
 
         const purchase = await db.studentExamPurchase.create({
             data: {
@@ -569,6 +582,13 @@ export const createStudentPurchaseRequest = async (
                 if (seenSubjectGrades.has(key)) continue;
                 seenSubjectGrades.add(key);
 
+                const isPaidNotes = isShortNotesPaidFromRules(
+                    exam.subjectId,
+                    exam.gradeLevel,
+                    activeRules
+                );
+                if (!isPaidNotes) continue;
+
                 const alreadyUnlocked = await studentHasShortNotesAccess(
                     studentId,
                     exam.subjectId,
@@ -576,7 +596,13 @@ export const createStudentPurchaseRequest = async (
                     db
                 );
                 if (!alreadyUnlocked) {
-                    if (!Number.isFinite(access.shortNotesPrice)) {
+                    const notesRule = selectShortNotesPricingRule(
+                        exam.subjectId,
+                        exam.gradeLevel,
+                        activeRules
+                    );
+                    const effectivePrice = notesRule?.shortNotesPrice ?? access.shortNotesPrice;
+                    if (!Number.isFinite(effectivePrice)) {
                         throw new PurchaseError(
                             409,
                             `Short notes pricing is not configured for ${exam.title}`
@@ -585,7 +611,7 @@ export const createStudentPurchaseRequest = async (
                     shortNotesTargets.push({
                         subjectId: exam.subjectId,
                         gradeLevel: exam.gradeLevel,
-                        price: access.shortNotesPrice,
+                        price: effectivePrice,
                     });
                 }
             }

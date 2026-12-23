@@ -53,13 +53,22 @@ router.post("/:quizId/submit", authenticateToken, async (req, res) => {
         let score = 0;
         const maxScore = questions.length;
         const processedAnswers = [];
-
+        const answerByQuestionId = new Map();
         for (const ans of answers) {
-            const q = questions.find(q => q.id === ans.questionId);
-            if (!q) {
-                processedAnswers.push({ questionId: ans.questionId, selectedOptionId: null, textResponse: null, isCorrect: false });
-                continue;
+            if (ans && typeof ans.questionId === "string") {
+                answerByQuestionId.set(ans.questionId, ans);
             }
+        }
+
+        for (const q of questions) {
+            const ans = answerByQuestionId.get(q.id) || {};
+            const optionIdSet = new Set(q.options.map(o => o.id));
+            const safeSelectedOptionId =
+                ans.selectedOptionId && optionIdSet.has(ans.selectedOptionId)
+                    ? ans.selectedOptionId
+                    : null;
+            const rawText = typeof ans.textResponse === "string" ? ans.textResponse : "";
+            let persistedText = typeof ans.textResponse === "string" ? ans.textResponse : null;
 
             const correctOpts = q.options.filter(o => o.isCorrect);
             let isCorrect = false;
@@ -67,24 +76,61 @@ router.post("/:quizId/submit", authenticateToken, async (req, res) => {
             switch (q.type) {
                 case "SINGLE_CHOICE":
                 case "COLOR_MATCH":
-                case "TRUE_FALSE":
+                case "TRUE_FALSE": {
+                    const correctId = correctOpts[0]?.id;
+                    isCorrect = Boolean(correctId) && safeSelectedOptionId === correctId;
+                    break;
+                }
                 case "MATCHING": {
-                    isCorrect = ans.selectedOptionId === correctOpts[0]?.id;
+                    const correctPairs = {};
+                    for (const opt of q.options) {
+                        const ans_ = opt.imageUrl?.startsWith("match::") ? opt.imageUrl.replace("match::", "") : "";
+                        if (ans_) correctPairs[opt.id] = ans_.toLowerCase().trim();
+                    }
+                    try {
+                        const submitted =
+                            typeof ans.textResponse === "string"
+                                ? JSON.parse(ans.textResponse)
+                                : ans.textResponse && typeof ans.textResponse === "object" && !Array.isArray(ans.textResponse)
+                                    ? ans.textResponse
+                                    : null;
+                        if (submitted && typeof submitted === "object" && !Array.isArray(submitted)) {
+                            const expectedKeys = Object.keys(correctPairs);
+                            let allCorrect = expectedKeys.length > 0 && Object.keys(submitted).length === expectedKeys.length;
+                            for (const [leftId, rightId] of Object.entries(submitted)) {
+                                if (!correctPairs[leftId]) { allCorrect = false; break; }
+                                const rightOpt = q.options.find(o => o.id === rightId);
+                                if (!rightOpt) { allCorrect = false; break; }
+                                const rightText = (rightOpt.imageUrl?.startsWith("match::") ? rightOpt.imageUrl.replace("match::", "") : rightOpt.text || "").toLowerCase().trim();
+                                if (correctPairs[leftId] !== rightText) { allCorrect = false; break; }
+                            }
+                            isCorrect = allCorrect;
+                            persistedText = JSON.stringify(submitted);
+                        }
+                    } catch {
+                        isCorrect = false;
+                    }
                     break;
                 }
                 case "MULTIPLE_CHOICE": {
                     const correctIds = correctOpts.map(o => o.id).sort();
-                    const selected = (ans.selectedOptionIds || []).sort();
-                    isCorrect = JSON.stringify(correctIds) === JSON.stringify(selected);
+                    const selected = Array.isArray(ans.selectedOptionIds)
+                        ? [...new Set(ans.selectedOptionIds.filter(id => optionIdSet.has(id)))].sort()
+                        : [];
+                    isCorrect = correctIds.length > 0 && JSON.stringify(correctIds) === JSON.stringify(selected);
+                    if (!persistedText && selected.length > 0) {
+                        persistedText = JSON.stringify(selected);
+                    }
                     break;
                 }
                 case "WORD_ORDER": {
-                    isCorrect = ans.textResponse?.toUpperCase() === correctOpts[0]?.text?.toUpperCase();
+                    const expected = correctOpts[0]?.text?.toUpperCase() || "";
+                    isCorrect = Boolean(expected) && rawText.toUpperCase() === expected;
                     break;
                 }
                 case "FILL_IN_BLANK": {
-                    const acceptable = correctOpts.map(o => o.text.toLowerCase().trim());
-                    isCorrect = acceptable.includes((ans.textResponse || "").toLowerCase().trim());
+                    const acceptable = correctOpts.map(o => o.text.toLowerCase().trim()).filter(Boolean);
+                    isCorrect = acceptable.length > 0 && acceptable.includes(rawText.toLowerCase().trim());
                     break;
                 }
                 case "DRAG_AND_DROP": {
@@ -95,22 +141,23 @@ router.post("/:quizId/submit", authenticateToken, async (req, res) => {
                             const submitted = typeof ans.textResponse === "string" ? JSON.parse(ans.textResponse) : ans.textResponse;
                             isCorrect = JSON.stringify(expected) === JSON.stringify(submitted);
                         } catch {
-                            isCorrect = (ans.textResponse || "").toUpperCase() === expectedText.toUpperCase();
+                            isCorrect = rawText.toUpperCase() === expectedText.toUpperCase();
                         }
                     }
                     break;
                 }
                 default: {
-                    isCorrect = ans.selectedOptionId === correctOpts[0]?.id;
+                    const correctId = correctOpts[0]?.id;
+                    isCorrect = Boolean(correctId) && safeSelectedOptionId === correctId;
                 }
             }
 
             if (isCorrect) score++;
 
             processedAnswers.push({
-                questionId: ans.questionId,
-                selectedOptionId: ans.selectedOptionId || null,
-                textResponse: ans.textResponse || null,
+                questionId: q.id,
+                selectedOptionId: safeSelectedOptionId,
+                textResponse: persistedText,
                 isCorrect
             });
         }

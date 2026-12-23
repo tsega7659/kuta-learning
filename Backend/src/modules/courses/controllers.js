@@ -3,11 +3,14 @@ import { deleteLocalFile, deleteLocalFiles } from "../../services/localStorageSe
 
 export const getAllCourses = async (req, res) => {
     try {
-        const page = req.query.page ? Math.max(1, parseInt(req.query.page, 10)) : 1;
-        const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit, 10))) : 50;
+        const parsedPage = parseInt(req.query.page, 10);
+        const parsedLimit = parseInt(req.query.limit, 10);
+        const page = Number.isNaN(parsedPage) ? 1 : Math.max(1, parsedPage);
+        const limit = Number.isNaN(parsedLimit) ? 50 : Math.min(100, Math.max(1, parsedLimit));
         const skip = (page - 1) * limit;
 
-        let gradeLevel = req.query.gradeLevel ? parseInt(req.query.gradeLevel, 10) : null;
+        const parsedGrade = req.query.gradeLevel ? parseInt(req.query.gradeLevel, 10) : null;
+        let gradeLevel = parsedGrade !== null && !Number.isNaN(parsedGrade) ? parsedGrade : null;
         if (!gradeLevel && req.user && req.user.role === "STUDENT") {
             const profile = await prisma.studentProfile.findUnique({
                 where: { userId: req.user.id },
@@ -238,9 +241,13 @@ export const getCourseById = async (req, res) => {
 
 export const createCourse = async (req, res) => {
     const { title, description, coverImage, gradeLevel } = req.body;
+    const parsedGrade = parseInt(gradeLevel, 10);
+    if (!title || !description || Number.isNaN(parsedGrade)) {
+        return res.status(400).json({ message: "title, description, and a valid numeric gradeLevel are required" });
+    }
     try {
         const course = await prisma.course.create({
-            data: { title, description, coverImage, gradeLevel: parseInt(gradeLevel) },
+            data: { title, description, coverImage, gradeLevel: parsedGrade },
         });
         res.status(201).json(course);
     } catch (err) {
@@ -252,12 +259,26 @@ export const updateCourse = async (req, res) => {
     const { id } = req.params;
     const { title, description, coverImage, gradeLevel } = req.body;
     try {
+        const data = {};
+        if (title !== undefined) data.title = title;
+        if (description !== undefined) data.description = description;
+        if (coverImage !== undefined) data.coverImage = coverImage;
+        if (gradeLevel !== undefined) {
+            const parsedGrade = parseInt(gradeLevel, 10);
+            if (Number.isNaN(parsedGrade)) {
+                return res.status(400).json({ message: "gradeLevel must be a valid integer" });
+            }
+            data.gradeLevel = parsedGrade;
+        }
         const existing = await prisma.course.findUnique({ where: { id }, select: { coverImage: true } });
+        if (!existing) {
+            return res.status(404).json({ message: "Course not found" });
+        }
         const course = await prisma.course.update({
             where: { id },
-            data: { title, description, coverImage, gradeLevel: parseInt(gradeLevel) },
+            data,
         });
-        if (existing?.coverImage && coverImage !== undefined && existing.coverImage !== coverImage) {
+        if (existing.coverImage && coverImage !== undefined && existing.coverImage !== coverImage) {
             await deleteLocalFile(existing.coverImage);
         }
         res.json(course);

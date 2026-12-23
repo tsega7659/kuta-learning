@@ -822,6 +822,30 @@ export const startExamAttempt = async (req, res) => {
 
         if (attempt?.status === "SUBMITTED" && attempt.questionLimit && access.fullAccess) {
             attempt = null;
+        } else if (
+            attempt &&
+            (attempt.status === "IN_PROGRESS" || attempt.status === "PAUSED") &&
+            attempt.questionLimit &&
+            access.fullAccess
+        ) {
+            attempt = await prisma.nationalExamAttempt.update({
+                where: { id: attempt.id },
+                data: {
+                    questionLimit: null,
+                    maxScore: exam.questions.length,
+                },
+                include: {
+                    exam: { select: { durationMinutes: true } },
+                    answers: {
+                        select: {
+                            questionId: true,
+                            selectedOptionId: true,
+                            textResponse: true,
+                            isFlagged: true
+                        }
+                    }
+                }
+            });
         }
 
         if (!attempt) {
@@ -1099,7 +1123,20 @@ export const saveExamProgress = async (req, res) => {
     try {
         const attempt = await prisma.nationalExamAttempt.findUnique({
             where: { id: attemptId },
-            include: { exam: { select: { durationMinutes: true } } }
+            include: {
+                exam: {
+                    select: {
+                        durationMinutes: true,
+                        questions: {
+                            orderBy: { order: "asc" },
+                            select: {
+                                id: true,
+                                options: { select: { id: true } }
+                            }
+                        }
+                    }
+                }
+            }
         });
 
         if (!attempt || attempt.studentId !== studentId) {
@@ -1130,15 +1167,37 @@ export const saveExamProgress = async (req, res) => {
 
         // Bulk upsert answers efficiently instead of sequential query loop
         if (Array.isArray(answers) && answers.length > 0) {
-            const validAnswers = answers.filter(a => a && a.questionId);
-            const permittedQuestionIds = new Set(
-                attempt.questionLimit
-                    ? attempt.exam.questions.slice(0, attempt.questionLimit).map((question) => question.id)
-                    : attempt.exam.questions.map((question) => question.id)
+            const dedupedByQuestion = new Map();
+            for (const ans of answers) {
+                if (ans && ans.questionId) {
+                    dedupedByQuestion.set(ans.questionId, ans);
+                }
+            }
+            const validAnswers = Array.from(dedupedByQuestion.values());
+            const examQuestions = attempt.exam?.questions || [];
+            const permittedQuestions = attempt.questionLimit
+                ? examQuestions.slice(0, attempt.questionLimit)
+                : examQuestions;
+            const optionsByQuestionId = new Map(
+                permittedQuestions.map((question) => [
+                    question.id,
+                    new Set((question.options || []).map((opt) => opt.id)),
+                ])
             );
-            if (validAnswers.some((answer) => !permittedQuestionIds.has(answer.questionId))) {
+            if (validAnswers.some((answer) => !optionsByQuestionId.has(answer.questionId))) {
                 return res.status(400).json({
                     message: "Answers include questions outside this exam attempt",
+                });
+            }
+            if (
+                validAnswers.some(
+                    (answer) =>
+                        answer.selectedOptionId &&
+                        !optionsByQuestionId.get(answer.questionId)?.has(answer.selectedOptionId)
+                )
+            ) {
+                return res.status(400).json({
+                    message: "Answers include an invalid selectedOptionId for the question",
                 });
             }
             if (validAnswers.length > 0) {
@@ -1196,6 +1255,7 @@ export const submitExamAttempt = async (req, res) => {
                 exam: {
                     include: {
                         questions: {
+                            orderBy: { order: "asc" },
                             include: { options: true }
                         }
                     }
@@ -1251,7 +1311,7 @@ export const submitExamAttempt = async (req, res) => {
         const submittedAnswersMap = new Map();
         if (Array.isArray(answers)) {
             answers.forEach(a => {
-                if (a.questionId) submittedAnswersMap.set(a.questionId, a);
+                if (a && a.questionId) submittedAnswersMap.set(a.questionId, a);
             });
         }
 
@@ -1268,13 +1328,24 @@ export const submitExamAttempt = async (req, res) => {
         const processedAnswers = [];
         for (const q of questions) {
             const userAns = submittedAnswersMap.get(q.id);
+            const optionIdSet = new Set(q.options.map(o => o.id));
+            if (userAns?.selectedOptionId && !optionIdSet.has(userAns.selectedOptionId)) {
+                return res.status(400).json({
+                    message: "Answers include an invalid selectedOptionId for the question",
+                });
+            }
+            const safeSelectedOptionId =
+                userAns?.selectedOptionId && optionIdSet.has(userAns.selectedOptionId)
+                    ? userAns.selectedOptionId
+                    : null;
+            const rawText = typeof userAns?.textResponse === "string" ? userAns.textResponse : null;
             const correctOption = q.options.find(o => o.isCorrect);
             let isCorrect = false;
 
-            if (userAns && userAns.selectedOptionId) {
-                isCorrect = correctOption ? userAns.selectedOptionId === correctOption.id : false;
-            } else if (userAns && userAns.textResponse && correctOption) {
-                isCorrect = userAns.textResponse.trim().toLowerCase() === correctOption.text.trim().toLowerCase();
+            if (safeSelectedOptionId) {
+                isCorrect = correctOption ? safeSelectedOptionId === correctOption.id : false;
+            } else if (rawText && correctOption) {
+                isCorrect = rawText.trim().toLowerCase() === correctOption.text.trim().toLowerCase();
             }
 
             if (isCorrect) score++;
@@ -1282,8 +1353,8 @@ export const submitExamAttempt = async (req, res) => {
             processedAnswers.push({
                 attemptId,
                 questionId: q.id,
-                selectedOptionId: userAns?.selectedOptionId || null,
-                textResponse: userAns?.textResponse || null,
+                selectedOptionId: safeSelectedOptionId,
+                textResponse: rawText,
                 isFlagged: Boolean(userAns?.isFlagged),
                 isCorrect
             });
@@ -1375,6 +1446,12 @@ export const getExamAttemptResult = async (req, res) => {
 
         if (attempt.studentId !== studentId && req.user.role !== "CONTENT_MANAGER") {
             return res.status(403).json({ message: "Access denied" });
+        }
+
+        if (req.user.role === "STUDENT" && attempt.status !== "SUBMITTED") {
+            return res.status(403).json({
+                message: "Exam results are only available after submitting the attempt.",
+            });
         }
 
         const answerMap = new Map(attempt.answers.map(a => [a.questionId, a]));
@@ -1709,9 +1786,12 @@ export const createNationalExam = async (req, res) => {
                 gradeLevel: parseInt(gradeLevel, 10),
                 stream: stream || null,
                 durationMinutes: durationMinutes ? parseInt(durationMinutes, 10) : 120,
-                passingScore: passingScore ? parseInt(passingScore, 10) : 50,
+                passingScore:
+                    passingScore !== undefined && passingScore !== null && passingScore !== ""
+                        ? parseInt(passingScore, 10)
+                        : 50,
                 isPremium: false,
-                order: order ?? 0
+                order: order !== undefined && order !== null && order !== "" ? parseInt(order, 10) : 0
             },
             include: {
                 subject: true,
@@ -1865,7 +1945,7 @@ const processQuestionFiles = async (req) => {
     return {
         resourceUrl: finalResourceUrl,
         explanationImageUrl: finalExplanationImageUrl,
-        options: hasOptions ? options : undefined
+        options: hasOptions ? options.filter(Boolean) : undefined
     };
 };
 
@@ -1899,8 +1979,11 @@ export const addExamQuestion = async (req, res) => {
 
         let questionOrder = order ? parseInt(order, 10) : undefined;
         if (questionOrder === undefined || isNaN(questionOrder)) {
-            const count = await prisma.examQuestion.count({ where: { examId } });
-            questionOrder = count + 1;
+            const maxAgg = await prisma.examQuestion.aggregate({
+                where: { examId },
+                _max: { order: true },
+            });
+            questionOrder = (maxAgg._max.order ?? 0) + 1;
         }
 
         const question = await prisma.examQuestion.create({
@@ -2043,18 +2126,29 @@ export const reorderExamQuestions = async (req, res) => {
             select: { id: true },
         });
         const existingSet = new Set(existing.map((q) => q.id));
-        if (questionIds.some((id) => !existingSet.has(id))) {
-            return res.status(400).json({ message: "Invalid questionIds for this exam" });
+        const uniqueIds = new Set(questionIds);
+        if (
+            uniqueIds.size !== questionIds.length ||
+            questionIds.length !== existing.length ||
+            questionIds.some((id) => !existingSet.has(id))
+        ) {
+            return res.status(400).json({ message: "Provide every exam question ID exactly once" });
         }
 
-        await prisma.$transaction(
-            questionIds.map((id, index) =>
+        await prisma.$transaction([
+            ...questionIds.map((id, index) =>
+                prisma.examQuestion.update({
+                    where: { id },
+                    data: { order: -(index + 1) },
+                })
+            ),
+            ...questionIds.map((id, index) =>
                 prisma.examQuestion.update({
                     where: { id },
                     data: { order: index + 1 },
                 })
-            )
-        );
+            ),
+        ]);
 
         const updated = await prisma.examQuestion.findMany({
             where: { examId },

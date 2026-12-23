@@ -346,6 +346,10 @@ export const upsertPricingRule = async (req, res) => {
                 ? Number(gradeLevel)
                 : null;
 
+        if (parsedGrade !== null && !Number.isInteger(parsedGrade)) {
+            return res.status(400).json({ message: "gradeLevel must be a valid integer" });
+        }
+
         if (scopeLevel === "GRADE" && !parsedGrade) {
             return res.status(400).json({ message: "gradeLevel is required for GRADE scope" });
         }
@@ -902,7 +906,7 @@ export const generateLicenseBatch = async (req, res) => {
         ]);
 
         if (!school) return res.status(404).json({ message: "School not found" });
-        if (subjectId && !subject) return res.status(404).json({ message: "Subject not found" });
+        if (!coversAllSubjects && subjectId && !subject) return res.status(404).json({ message: "Subject not found" });
         if (!coversAllSubjects && !subject) {
             return res.status(400).json({ message: "Choose a subject or select allSubjects" });
         }

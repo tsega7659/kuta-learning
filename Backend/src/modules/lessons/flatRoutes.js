@@ -73,8 +73,11 @@ router.get("/:id", authenticateToken, async (req, res) => {
         const nextLessonInTopic = orderedLessons[currentIndex + 1];
         const nextLessonId = completed && nextLessonInTopic ? nextLessonInTopic.id : null;
 
+        const isLockedForStudent = req.user?.role === "STUDENT" && locked;
+
         res.json({
             ...lesson,
+            contents: isLockedForStudent ? [] : lesson.contents,
             completed,
             locked,
             nextLessonId,

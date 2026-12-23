@@ -42,7 +42,7 @@ export const toggleBookmark = async (req, res) => {
                 itemId,
                 title: title || null,
                 subjectId: subjectId || null,
-                metadata: metadata || null,
+                ...(metadata !== undefined && metadata !== null ? { metadata } : {}),
             },
         });
 
@@ -65,8 +65,11 @@ export const getBookmarks = async (req, res) => {
     const studentId = req.user.id;
     const { type, subjectId, page = 1, limit = 50 } = req.query;
 
-    const skip = (Math.max(1, parseInt(page, 10)) - 1) * Math.min(100, parseInt(limit, 10));
-    const take = Math.min(100, Math.max(1, parseInt(limit, 10)));
+    const parsedPage = parseInt(page, 10);
+    const parsedLimit = parseInt(limit, 10);
+    const safePage = Number.isNaN(parsedPage) ? 1 : Math.max(1, parsedPage);
+    const take = Number.isNaN(parsedLimit) ? 50 : Math.min(100, Math.max(1, parsedLimit));
+    const skip = (safePage - 1) * take;
 
     try {
         const where = {
@@ -87,7 +90,7 @@ export const getBookmarks = async (req, res) => {
 
         return res.json({
             total,
-            page: parseInt(page, 10),
+            page: safePage,
             limit: take,
             bookmarks,
         });

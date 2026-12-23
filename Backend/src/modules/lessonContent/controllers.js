@@ -44,12 +44,26 @@ export const addLessonContent = async (req, res) => {
 export const updateLessonContent = async (req, res) => {
     const { type, content, description, order } = req.body;
     try {
+        const data = {};
+        if (type !== undefined) data.type = type;
+        if (content !== undefined) data.content = content;
+        if (description !== undefined) data.description = description;
+        if (order !== undefined) {
+            const parsedOrder = parseInt(order, 10);
+            if (Number.isNaN(parsedOrder)) {
+                return res.status(400).json({ message: "order must be a valid integer" });
+            }
+            data.order = parsedOrder;
+        }
         const existing = await prisma.lessonContent.findUnique({ where: { id: req.params.id }, select: { content: true, type: true } });
+        if (!existing) {
+            return res.status(404).json({ message: "Lesson content not found" });
+        }
         const lessonContent = await prisma.lessonContent.update({
             where: { id: req.params.id },
-            data: { type, content, description, order: parseInt(order) },
+            data,
         });
-        if (existing && existing.type !== "TEXT" && existing.content && content !== undefined && existing.content !== content) {
+        if (existing.type !== "TEXT" && existing.content && content !== undefined && existing.content !== content) {
             await deleteLocalFile(existing.content);
         }
         res.json(lessonContent);

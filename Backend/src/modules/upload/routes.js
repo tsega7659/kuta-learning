@@ -73,13 +73,45 @@ router.get("/limits", authenticateToken, (req, res) => {
     res.json({ limitsMb: UPLOAD_LIMITS_MB });
 });
 
-const pipeRemoteFile = (targetUrl, res, safeFilename, disposition = "attachment") =>
+const isBlockedRemoteHost = (hostname = "") => {
+    const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!lower || lower === "localhost" || lower === "::1" || lower.endsWith(".local")) {
+        return true;
+    }
+    if (/^127\./.test(lower) || /^10\./.test(lower) || /^169\.254\./.test(lower) || /^192\.168\./.test(lower)) {
+        return true;
+    }
+    const octets = lower.match(/^172\.(\d+)\./);
+    if (octets) {
+        const second = Number(octets[1]);
+        if (second >= 16 && second <= 31) return true;
+    }
+    return false;
+};
+
+const pipeRemoteFile = (targetUrl, res, safeFilename, disposition = "attachment", redirectsLeft = 5) =>
     new Promise((resolve, reject) => {
-        const protocol = targetUrl.startsWith("https") ? https : http;
-        const req = protocol.get(targetUrl, (upstream) => {
+        if (redirectsLeft < 0) {
+            reject(new Error("Too many redirects"));
+            return;
+        }
+        let parsed;
+        try {
+            parsed = new URL(targetUrl);
+        } catch {
+            reject(new Error("Invalid remote URL"));
+            return;
+        }
+        if (parsed.protocol !== "https:" || isBlockedRemoteHost(parsed.hostname)) {
+            reject(new Error("Blocked remote download target"));
+            return;
+        }
+        const protocol = https;
+        const req = protocol.get(parsed.toString(), (upstream) => {
             if (upstream.statusCode >= 300 && upstream.statusCode < 400 && upstream.headers.location) {
                 upstream.resume();
-                pipeRemoteFile(upstream.headers.location, res, safeFilename, disposition).then(resolve).catch(reject);
+                const nextUrl = new URL(upstream.headers.location, parsed).toString();
+                pipeRemoteFile(nextUrl, res, safeFilename, disposition, redirectsLeft - 1).then(resolve).catch(reject);
                 return;
             }
 
@@ -192,8 +224,8 @@ router.get("/download", authenticateToken, async (req, res) => {
         } catch {
             return res.status(400).json({ message: "Not a valid upload path or URL" });
         }
-        if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
-            return res.status(400).json({ message: "Unsupported URL protocol" });
+        if (parsedUrl.protocol !== "https:" || isBlockedRemoteHost(parsedUrl.hostname)) {
+            return res.status(400).json({ message: "Unsupported or blocked URL target" });
         }
 
         await pipeRemoteFile(parsedUrl.toString(), res, safeFilename, disposition);

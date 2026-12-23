@@ -8,7 +8,7 @@ export const optionalAuth = (req, res, next) => {
 
     jwt.verify(token, process.env.JWT_SECRET, (err, payload) => {
         if (err) return next();
-        req.user = { id: payload.userId, role: payload.role };
+        req.user = { id: payload.userId, userId: payload.userId, role: payload.role };
         next();
     });
 };

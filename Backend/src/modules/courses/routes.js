@@ -16,12 +16,9 @@ const router = Router();
 router.get("/", optionalAuth, getAllCourses);
 router.get("/:id", optionalAuth, getCourseById);
 
-router.use(authenticateToken);
-router.use(requireRole(["CONTENT_MANAGER"]));
-
-router.post("/", createCourse);
-router.put("/:id", updateCourse);
-router.delete("/:id", deleteCourse);
+router.post("/", authenticateToken, requireRole(["CONTENT_MANAGER"]), createCourse);
+router.put("/:id", authenticateToken, requireRole(["CONTENT_MANAGER"]), updateCourse);
+router.delete("/:id", authenticateToken, requireRole(["CONTENT_MANAGER"]), deleteCourse);
 
 router.use("/:courseId/chapters", chapterRoutes);
 

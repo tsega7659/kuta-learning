@@ -752,7 +752,7 @@ export const getChapterDetail = async (req, res) => {
 // Update reading progress for a chapter
 export const updateChapterReadProgress = async (req, res) => {
     const { chapterId } = req.params;
-    const { readPercentage = 100, isRead = true } = req.body;
+    const { readPercentage = 100, isRead } = req.body || {};
     const studentId = req.user.id;
 
     try {
@@ -763,8 +763,12 @@ export const updateChapterReadProgress = async (req, res) => {
             return res.status(404).json({ message: "Chapter not found" });
         }
 
-        const parsedPercentage = Math.min(100, Math.max(0, parseInt(readPercentage, 10)));
-        const markedRead = Boolean(isRead || parsedPercentage >= 100);
+        const rawPct = parseInt(readPercentage, 10);
+        if (Number.isNaN(rawPct)) {
+            return res.status(400).json({ message: "readPercentage must be a valid integer between 0 and 100" });
+        }
+        const parsedPercentage = Math.min(100, Math.max(0, rawPct));
+        const markedRead = isRead === true || parsedPercentage >= 100;
 
         const progress = await prisma.noteProgress.upsert({
             where: {
@@ -887,13 +891,19 @@ export const createNoteChapter = async (req, res) => {
             ? "COMMON"
             : (stream || subject.stream || null);
 
-        let noteOrder = order;
-        if (noteOrder === undefined || noteOrder === null) {
+        let noteOrder;
+        if (order === undefined || order === null || order === "") {
             const existing = await prisma.noteChapter.aggregate({
                 where: { subjectId, gradeLevel: parsedGradeLevel },
                 _max: { order: true }
             });
             noteOrder = (existing._max.order ?? -1) + 1;
+        } else {
+            const parsedOrder = Number(order);
+            if (!Number.isInteger(parsedOrder)) {
+                return res.status(400).json({ message: "order must be a valid integer." });
+            }
+            noteOrder = parsedOrder;
         }
 
         const isPaidNotes = await getShortNotesAccessRequirement(subjectId, parsedGradeLevel);
@@ -917,6 +927,9 @@ export const createNoteChapter = async (req, res) => {
         });
         res.status(201).json(chapter);
     } catch (err) {
+        if (err.code === "P2002") {
+            return res.status(409).json({ message: "A chapter with this order already exists for this subject and grade." });
+        }
         console.error("Error in createNoteChapter:", err);
         res.status(500).json({ message: "Server error", detail: err.message });
     }

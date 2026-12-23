@@ -52,6 +52,7 @@ app.use((req, res, next) => {
 
 // Simple health‑check
 app.get("/", (req, res) => res.send("🚀 Backend is alive"));
+app.get("/api/health", (req, res) => res.json({ status: "ok" }));
 
 // ----- ROUTE IMPORTS -------------------------------------------------
 import authRoutes from "./modules/auth/routes.js";
@@ -102,6 +103,28 @@ app.use((req, res, next) => {
         });
     }
     next();
+});
+
+// Global error handler (maps common Prisma & JSON errors cleanly instead of raw 500s)
+app.use((err, req, res, _next) => {
+    if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
+        return res.status(400).json({ message: "Invalid JSON request body" });
+    }
+    if (err?.code === "P2002") {
+        return res.status(409).json({ message: "A record with this unique value already exists" });
+    }
+    if (err?.code === "P2003") {
+        return res.status(400).json({ message: "Referenced record does not exist" });
+    }
+    if (err?.code === "P2025") {
+        return res.status(404).json({ message: "Record not found" });
+    }
+    if (err?.name === "PrismaClientValidationError") {
+        return res.status(400).json({ message: "Invalid request parameters" });
+    }
+    console.error("[unhandled-error]", req.method, req.originalUrl, err);
+    if (res.headersSent) return;
+    res.status(err?.status || 500).json({ message: err?.message || "Internal server error" });
 });
 
 export default app;

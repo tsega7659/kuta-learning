@@ -1,5 +1,6 @@
 import express from "express";
 import { authenticateToken } from "../../middlewares/authenticateToken.js";
+import { requireRole } from "../../middlewares/requireRole.js";
 import {
     getPracticeTopics,
     startPracticeModule,
@@ -21,6 +22,6 @@ router.get("/topics", getPracticeTopics);
 router.post("/topics/:topicId/start", startPracticeModule);
 router.get("/attempts/:attemptId", getPracticeAttempt);
 router.post("/attempts/:attemptId/submit", submitPracticeAttempt);
-router.post("/preview", getPreviewQuestions);
+router.post("/preview", requireRole(["CONTENT_MANAGER"]), getPreviewQuestions);
 
 export default router;

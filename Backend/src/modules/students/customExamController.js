@@ -59,6 +59,12 @@ export const startCustomExam = async (req, res) => {
                 ? Number(rawYear)
                 : null;
 
+        if (gradeLevel !== null && !Number.isInteger(gradeLevel)) {
+            return res.status(400).json({ message: "gradeLevel must be a valid integer" });
+        }
+        if (year !== null && !Number.isInteger(year)) {
+            return res.status(400).json({ message: "year must be a valid integer" });
+        }
         if (!subjectId) {
             return res.status(400).json({ message: "subjectId is required" });
         }
@@ -281,14 +287,25 @@ export const submitCustomExam = async (req, res) => {
 
         for (const q of orderedQuestions) {
             const userAns = submittedMap.get(q.id);
+            const optionIdSet = new Set(q.options.map((o) => o.id));
+            if (userAns?.selectedOptionId && !optionIdSet.has(userAns.selectedOptionId)) {
+                return res.status(400).json({
+                    message: "Answers include an invalid selectedOptionId for the question",
+                });
+            }
+            const safeSelectedOptionId =
+                userAns?.selectedOptionId && optionIdSet.has(userAns.selectedOptionId)
+                    ? userAns.selectedOptionId
+                    : null;
+            const rawText = typeof userAns?.textResponse === "string" ? userAns.textResponse : null;
             const correctOption = q.options.find((o) => o.isCorrect);
             let isCorrect = false;
 
-            if (userAns?.selectedOptionId) {
-                isCorrect = correctOption ? userAns.selectedOptionId === correctOption.id : false;
-            } else if (userAns?.textResponse && correctOption) {
+            if (safeSelectedOptionId) {
+                isCorrect = correctOption ? safeSelectedOptionId === correctOption.id : false;
+            } else if (rawText && correctOption) {
                 isCorrect =
-                    String(userAns.textResponse).trim().toLowerCase() ===
+                    rawText.trim().toLowerCase() ===
                     correctOption.text.trim().toLowerCase();
             }
 
@@ -297,8 +314,8 @@ export const submitCustomExam = async (req, res) => {
             processedAnswers.push({
                 attemptId,
                 questionId: q.id,
-                selectedOptionId: userAns?.selectedOptionId || null,
-                textResponse: userAns?.textResponse || null,
+                selectedOptionId: safeSelectedOptionId,
+                textResponse: rawText,
                 isCorrect,
             });
 
@@ -309,8 +326,8 @@ export const submitCustomExam = async (req, res) => {
                 topicId: q.topicId,
                 topic: q.topic,
                 exam: q.exam,
-                selectedOptionId: userAns?.selectedOptionId || null,
-                textResponse: userAns?.textResponse || null,
+                selectedOptionId: safeSelectedOptionId,
+                textResponse: rawText,
                 isCorrect,
                 correctOptionIds: q.options.filter((o) => o.isCorrect).map((o) => o.id),
                 explanation: q.explanation || null,

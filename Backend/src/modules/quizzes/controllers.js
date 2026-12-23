@@ -238,15 +238,19 @@ export const addQuestion = async (req, res) => {
                 quizId: req.params.quizId,
                 type,
                 text: String(text).trim(),
+                explanation: explanation || null,
                 resourceUrl: resourceUrl || null,
                 order: finalOrder,
                 options: {
-                    create: options.map((o, idx) => ({
-                        text: String(o.text || "").trim(),
-                        isCorrect: !!o.isCorrect,
-                        imageUrl: o.imageUrl || null,
-                        order: o.order ?? idx + 1
-                    }))
+                    create: options.map((o, idx) => {
+                        const parsedOptOrder = parseInt(o.order, 10);
+                        return {
+                            text: String(o.text || "").trim(),
+                            isCorrect: !!o.isCorrect,
+                            imageUrl: o.imageUrl || null,
+                            order: Number.isNaN(parsedOptOrder) ? idx + 1 : parsedOptOrder
+                        };
+                    })
                 }
             },
             include: { options: { orderBy: { order: "asc" } } }
@@ -273,7 +277,13 @@ export const updateQuestion = async (req, res) => {
         if (type !== undefined) data.type = type;
         if (explanation !== undefined) data.explanation = explanation || null;
         if (resourceUrl !== undefined) data.resourceUrl = resourceUrl || null;
-        if (order !== undefined) data.order = parseInt(order);
+        if (order !== undefined) {
+            const parsedOrder = parseInt(order, 10);
+            if (Number.isNaN(parsedOrder)) {
+                return res.status(400).json({ message: "order must be a valid integer" });
+            }
+            data.order = parsedOrder;
+        }
 
         const question = await prisma.question.update({
             where: { id: req.params.questionId },
@@ -458,18 +468,22 @@ export const submitAttempt = async (req, res) => {
         let score = 0;
         const maxScore = questions.length;
         const processedAnswers = [];
-
+        const answerByQuestionId = new Map();
         for (const ans of answers) {
-            const q = questions.find(q => q.id === ans.questionId);
-            if (!q) {
-                processedAnswers.push({
-                    questionId: ans.questionId,
-                    selectedOptionId: null,
-                    textResponse: null,
-                    isCorrect: false
-                });
-                continue;
+            if (ans && typeof ans.questionId === "string") {
+                answerByQuestionId.set(ans.questionId, ans);
             }
+        }
+
+        for (const q of questions) {
+            const ans = answerByQuestionId.get(q.id) || {};
+            const optionIdSet = new Set(q.options.map(o => o.id));
+            const safeSelectedOptionId =
+                ans.selectedOptionId && optionIdSet.has(ans.selectedOptionId)
+                    ? ans.selectedOptionId
+                    : null;
+            const rawText = typeof ans.textResponse === "string" ? ans.textResponse : "";
+            let persistedText = typeof ans.textResponse === "string" ? ans.textResponse : null;
 
             const correctOpts = q.options.filter(o => o.isCorrect);
             let isCorrect = false;
@@ -479,33 +493,47 @@ export const submitAttempt = async (req, res) => {
                 case "COLOR_MATCH":
                 case "TRUE_FALSE": {
                     const correctId = correctOpts[0]?.id;
-                    isCorrect = ans.selectedOptionId === correctId;
+                    isCorrect = Boolean(correctId) && safeSelectedOptionId === correctId;
                     break;
                 }
                 case "MULTIPLE_CHOICE": {
                     const correctIds = correctOpts.map(o => o.id).sort();
-                    const selected = (ans.selectedOptionIds || []).sort();
-                    isCorrect = JSON.stringify(correctIds) === JSON.stringify(selected);
+                    const selected = Array.isArray(ans.selectedOptionIds)
+                        ? [...new Set(ans.selectedOptionIds.filter(id => optionIdSet.has(id)))].sort()
+                        : [];
+                    isCorrect = correctIds.length > 0 && JSON.stringify(correctIds) === JSON.stringify(selected);
+                    if (!persistedText && selected.length > 0) {
+                        persistedText = JSON.stringify(selected);
+                    }
                     break;
                 }
                 case "MATCHING": {
-
                     const correctPairs = {};
                     for (const opt of q.options) {
                         const ans_ = opt.imageUrl?.startsWith("match::") ? opt.imageUrl.replace("match::", "") : "";
-                        correctPairs[opt.id] = ans_.toLowerCase().trim();
+                        if (ans_) correctPairs[opt.id] = ans_.toLowerCase().trim();
                     }
 
                     try {
-                        const submitted = typeof ans.textResponse === "string"
-                            ? JSON.parse(ans.textResponse) : {};
-                        let allCorrect = Object.keys(correctPairs).length > 0;
-                        for (const [leftId, rightId] of Object.entries(submitted)) {
-                            const rightOpt = q.options.find(o => o.id === rightId);
-                            const rightText = (rightOpt?.imageUrl?.startsWith("match::") ? rightOpt.imageUrl.replace("match::", "") : rightOpt?.text || "").toLowerCase().trim();
-                            if (correctPairs[leftId] !== rightText) { allCorrect = false; break; }
+                        const submitted =
+                            typeof ans.textResponse === "string"
+                                ? JSON.parse(ans.textResponse)
+                                : ans.textResponse && typeof ans.textResponse === "object" && !Array.isArray(ans.textResponse)
+                                    ? ans.textResponse
+                                    : null;
+                        if (submitted && typeof submitted === "object" && !Array.isArray(submitted)) {
+                            const expectedKeys = Object.keys(correctPairs);
+                            let allCorrect = expectedKeys.length > 0 && Object.keys(submitted).length === expectedKeys.length;
+                            for (const [leftId, rightId] of Object.entries(submitted)) {
+                                if (!correctPairs[leftId]) { allCorrect = false; break; }
+                                const rightOpt = q.options.find(o => o.id === rightId);
+                                if (!rightOpt) { allCorrect = false; break; }
+                                const rightText = (rightOpt.imageUrl?.startsWith("match::") ? rightOpt.imageUrl.replace("match::", "") : rightOpt.text || "").toLowerCase().trim();
+                                if (correctPairs[leftId] !== rightText) { allCorrect = false; break; }
+                            }
+                            isCorrect = allCorrect;
+                            persistedText = JSON.stringify(submitted);
                         }
-                        isCorrect = allCorrect && Object.keys(submitted).length === Object.keys(correctPairs).length;
                     } catch {
                         isCorrect = false;
                     }
@@ -514,26 +542,26 @@ export const submitAttempt = async (req, res) => {
                 case "WORD_ORDER":
                 case "DRAG_AND_DROP": {
                     const expected = correctOpts[0]?.text?.toUpperCase().trim() || "";
-                    isCorrect = (ans.textResponse || "").toUpperCase().trim() === expected;
+                    isCorrect = Boolean(expected) && rawText.toUpperCase().trim() === expected;
                     break;
                 }
                 case "FILL_IN_BLANK": {
-                    const acceptable = correctOpts.map(o => o.text.toLowerCase().trim());
-                    isCorrect = acceptable.includes((ans.textResponse || "").toLowerCase().trim());
+                    const acceptable = correctOpts.map(o => o.text.toLowerCase().trim()).filter(Boolean);
+                    isCorrect = acceptable.length > 0 && acceptable.includes(rawText.toLowerCase().trim());
                     break;
                 }
                 default: {
                     const correctId = correctOpts[0]?.id;
-                    isCorrect = ans.selectedOptionId === correctId;
+                    isCorrect = Boolean(correctId) && safeSelectedOptionId === correctId;
                 }
             }
 
             if (isCorrect) score++;
 
             processedAnswers.push({
-                questionId: ans.questionId,
-                selectedOptionId: ans.selectedOptionId || null,
-                textResponse: ans.textResponse || null,
+                questionId: q.id,
+                selectedOptionId: safeSelectedOptionId,
+                textResponse: persistedText,
                 isCorrect
             });
         }
@@ -541,20 +569,30 @@ export const submitAttempt = async (req, res) => {
         const percentage = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
         const passed = percentage >= quiz.passingScore;
 
-        // 3. Save attempt + answers in a transaction
-        const attempt = await prisma.quizAttempt.create({
-            data: {
-                studentId: req.user.id,
-                quizId: req.params.quizId,
-                score,
-                maxScore,
-                correctAnswers: score,
-                passed,
-                startedAt: new Date(),
-                submittedAt: new Date(),
-                answers: { create: processedAnswers }
-            },
-            include: { answers: true }
+        // 3. Save attempt + answers in a transaction guarding against double submit
+        const attempt = await prisma.$transaction(async (tx) => {
+            const existingAttempt = await tx.quizAttempt.findFirst({
+                where: { studentId: req.user.id, quizId: req.params.quizId }
+            });
+            if (existingAttempt) {
+                const dupErr = new Error("ALREADY_SUBMITTED");
+                dupErr.attemptId = existingAttempt.id;
+                throw dupErr;
+            }
+            return tx.quizAttempt.create({
+                data: {
+                    studentId: req.user.id,
+                    quizId: req.params.quizId,
+                    score,
+                    maxScore,
+                    correctAnswers: score,
+                    passed,
+                    startedAt: new Date(),
+                    submittedAt: new Date(),
+                    answers: { create: processedAnswers }
+                },
+                include: { answers: true }
+            });
         });
 
         res.json({
@@ -566,6 +604,12 @@ export const submitAttempt = async (req, res) => {
             passed
         });
     } catch (err) {
+        if (err.message === "ALREADY_SUBMITTED") {
+            return res.status(400).json({
+                message: "You have already submitted this quiz. Only one attempt is allowed.",
+                attemptId: err.attemptId
+            });
+        }
         console.error(err);
         res.status(500).json({ message: "Server error", detail: err.message });
     }
@@ -626,7 +670,7 @@ export const getAttempt = async (req, res) => {
 export const getMyAttempts = async (req, res) => {
     try {
         const quiz = await prisma.quiz.findFirst({
-            where: { topicId: req.params.topicId, quizType: "QUIZ" },
+            where: { topicId: req.params.topicId, quizType: req.isBank ? "BANK" : "QUIZ" },
             select: { id: true }
         });
         if (!quiz) return res.json([]);
