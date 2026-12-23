@@ -1,5 +1,9 @@
 import { prisma } from "../../prisma.js";
-import { getExamAccessState } from "../nationalExams/accessService.js";
+import {
+    buildAccessibleQuestionWhere,
+    parsePagination,
+    parseYearsFilter,
+} from "./topicFilterController.js";
 
 const shuffleArray = (items) => {
     const copy = [...items];
@@ -39,9 +43,11 @@ export const startCustomExam = async (req, res) => {
             subjectId,
             topicId = null,
             year: rawYear = null,
+            years: rawYears = null,
             gradeLevel: rawGrade = null,
             gradeId = null,
-            limit: rawLimit = null,
+            page: rawPage = 1,
+            limit: rawLimit = 10,
             shuffle = false,
             durationMinutes: rawDuration = null,
             passingScore: rawPassingScore = 50,
@@ -54,22 +60,29 @@ export const startCustomExam = async (req, res) => {
                 : gradeId !== null && gradeId !== undefined && gradeId !== ""
                   ? Number(gradeId)
                   : null;
-        const year =
-            rawYear !== null && rawYear !== undefined && rawYear !== ""
-                ? Number(rawYear)
-                : null;
 
         if (gradeLevel !== null && !Number.isInteger(gradeLevel)) {
             return res.status(400).json({ message: "gradeLevel must be a valid integer" });
         }
-        if (year !== null && !Number.isInteger(year)) {
-            return res.status(400).json({ message: "year must be a valid integer" });
+
+        const { years, error: yearsError } = parseYearsFilter(rawYear, rawYears);
+        if (yearsError) {
+            return res.status(400).json({ message: yearsError });
         }
+
+        const pagination = parsePagination(rawPage, rawLimit, {
+            defaultLimit: 10,
+            maxLimit: 200,
+        });
+        if (pagination.error) {
+            return res.status(400).json({ message: pagination.error });
+        }
+
         if (!subjectId) {
             return res.status(400).json({ message: "subjectId is required" });
         }
-        if (!topicId && !year) {
-            return res.status(400).json({ message: "Provide at least topicId or year" });
+        if (!topicId && !years) {
+            return res.status(400).json({ message: "Provide at least topicId, year, or years" });
         }
 
         const subject = await prisma.examSubject.findUnique({
@@ -80,73 +93,20 @@ export const startCustomExam = async (req, res) => {
             return res.status(404).json({ message: "Exam subject not found" });
         }
 
-        const questions = await prisma.examQuestion.findMany({
-            where: {
-                ...(topicId ? { topicId } : {}),
-                exam: {
-                    subjectId,
-                    ...(gradeLevel ? { gradeLevel } : {}),
-                    ...(year ? { year } : {}),
-                },
-            },
-            orderBy: [{ exam: { year: "desc" } }, { order: "asc" }],
-            include: {
-                topic: { select: { id: true, name: true } },
-                exam: {
-                    select: {
-                        id: true,
-                        title: true,
-                        year: true,
-                        gradeLevel: true,
-                        subjectId: true,
-                        isPremium: true,
-                    },
-                },
-                options: {
-                    orderBy: { order: "asc" },
-                    select: {
-                        id: true,
-                        text: true,
-                        isCorrect: true,
-                        imageUrl: true,
-                        order: true,
-                    },
-                },
-            },
+        const { accessibleWhere, lockedExamsCount } = await buildAccessibleQuestionWhere({
+            studentId,
+            subjectId,
+            gradeLevel,
+            topicId: topicId || null,
+            years,
         });
 
-        const lockedExamIds = new Set();
-        const accessByExam = new Map();
-
-        const accessResults = await Promise.all(
-            questions.map(async (question) => {
-                if (!accessByExam.has(question.exam.id)) {
-                    accessByExam.set(
-                        question.exam.id,
-                        getExamAccessState(studentId, question.exam)
-                    );
-                }
-                const access = await accessByExam.get(question.exam.id);
-                const allowed =
-                    access.fullAccess ||
-                    (access.accessType === "PREVIEW" && question.order <= access.questionLimit);
-                return { question, allowed };
-            })
-        );
-
-        let selectedQuestions = accessResults
-            .filter(({ question, allowed }) => {
-                if (!allowed) lockedExamIds.add(question.exam.id);
-                return allowed;
-            })
-            .map(({ question }) => question);
-
-        if (selectedQuestions.length === 0) {
-            if (lockedExamIds.size > 0) {
+        if (!accessibleWhere) {
+            if (lockedExamsCount > 0) {
                 return res.status(403).json({
                     message: "Purchase the required exams or bundle to start this custom exam.",
                     isPurchaseRequired: true,
-                    lockedExamsCount: lockedExamIds.size,
+                    lockedExamsCount,
                 });
             }
             return res.status(404).json({
@@ -154,13 +114,90 @@ export const startCustomExam = async (req, res) => {
             });
         }
 
+        const questionInclude = {
+            topic: { select: { id: true, name: true } },
+            exam: {
+                select: {
+                    id: true,
+                    title: true,
+                    year: true,
+                    gradeLevel: true,
+                    subjectId: true,
+                    isPremium: true,
+                },
+            },
+            options: {
+                orderBy: { order: "asc" },
+                select: {
+                    id: true,
+                    text: true,
+                    isCorrect: true,
+                    imageUrl: true,
+                    order: true,
+                },
+            },
+        };
+
+        let totalMatchingQuestions = 0;
+        let selectedQuestions = [];
+
         if (shuffle) {
-            selectedQuestions = shuffleArray(selectedQuestions);
+            const matchingIds = await prisma.examQuestion.findMany({
+                where: accessibleWhere,
+                select: { id: true },
+            });
+            totalMatchingQuestions = matchingIds.length;
+            const shuffledIds = shuffleArray(matchingIds.map((q) => q.id)).slice(
+                pagination.skip,
+                pagination.skip + pagination.limit
+            );
+            if (shuffledIds.length > 0) {
+                const fetched = await prisma.examQuestion.findMany({
+                    where: { id: { in: shuffledIds } },
+                    include: questionInclude,
+                });
+                const byId = new Map(fetched.map((q) => [q.id, q]));
+                selectedQuestions = shuffledIds.map((id) => byId.get(id)).filter(Boolean);
+            }
+        } else {
+            const [count, fetched] = await Promise.all([
+                prisma.examQuestion.count({ where: accessibleWhere }),
+                prisma.examQuestion.findMany({
+                    where: accessibleWhere,
+                    orderBy: [{ exam: { year: "desc" } }, { order: "asc" }],
+                    skip: pagination.skip,
+                    take: pagination.limit,
+                    include: questionInclude,
+                }),
+            ]);
+            totalMatchingQuestions = count;
+            selectedQuestions = fetched;
         }
 
-        const parsedLimit = rawLimit ? Number(rawLimit) : null;
-        if (Number.isInteger(parsedLimit) && parsedLimit > 0) {
-            selectedQuestions = selectedQuestions.slice(0, parsedLimit);
+        if (totalMatchingQuestions === 0) {
+            if (lockedExamsCount > 0) {
+                return res.status(403).json({
+                    message: "Purchase the required exams or bundle to start this custom exam.",
+                    isPurchaseRequired: true,
+                    lockedExamsCount,
+                });
+            }
+            return res.status(404).json({
+                message: "No questions match the selected filters.",
+            });
+        }
+
+        if (selectedQuestions.length === 0) {
+            return res.status(404).json({
+                message: "No questions found for the requested page.",
+                pagination: {
+                    page: pagination.page,
+                    limit: pagination.limit,
+                    totalCount: totalMatchingQuestions,
+                    totalPages: Math.ceil(totalMatchingQuestions / pagination.limit),
+                    hasMore: false,
+                },
+            });
         }
 
         const parsedDuration = rawDuration ? Number(rawDuration) : null;
@@ -177,12 +214,15 @@ export const startCustomExam = async (req, res) => {
               })
             : null;
 
+        const singleYear = years && years.length === 1 ? years[0] : null;
+        const yearsLabel = years && years.length > 0 ? years.join(", ") : null;
+
         const generatedTitle =
             (typeof title === "string" && title.trim()) ||
             [
                 subject.name,
                 topicRecord?.name || null,
-                year ? `${year}` : null,
+                yearsLabel,
                 gradeLevel ? `Grade ${gradeLevel}` : null,
             ]
                 .filter(Boolean)
@@ -194,7 +234,7 @@ export const startCustomExam = async (req, res) => {
                 subjectId,
                 gradeLevel: Number.isInteger(gradeLevel) ? gradeLevel : null,
                 topicId: topicRecord?.id || null,
-                year: Number.isInteger(year) ? year : null,
+                year: singleYear,
                 title: generatedTitle,
                 questionIds: selectedQuestions.map((q) => q.id),
                 status: "IN_PROGRESS",
@@ -206,6 +246,8 @@ export const startCustomExam = async (req, res) => {
             },
         });
 
+        const totalPages = Math.ceil(totalMatchingQuestions / pagination.limit);
+
         res.status(201).json({
             attemptId: attempt.id,
             status: attempt.status,
@@ -213,13 +255,21 @@ export const startCustomExam = async (req, res) => {
             filters: {
                 subjectId,
                 topicId: topicRecord?.id || null,
-                year: attempt.year,
+                year: singleYear,
+                years: years || [],
                 gradeLevel: attempt.gradeLevel,
+            },
+            pagination: {
+                page: pagination.page,
+                limit: pagination.limit,
+                totalCount: totalMatchingQuestions,
+                totalPages,
+                hasMore: pagination.page < totalPages,
             },
             subject,
             topic: topicRecord,
             totalQuestions: selectedQuestions.length,
-            lockedExamsCount: lockedExamIds.size,
+            lockedExamsCount,
             durationMinutes: attempt.durationMinutes,
             timeRemainingSeconds: attempt.timeRemainingSeconds,
             passingScore: attempt.passingScore,
