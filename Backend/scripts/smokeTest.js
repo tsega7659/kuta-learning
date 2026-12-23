@@ -95,14 +95,22 @@ const main = async () => {
     });
     assertOk("POST /bookmarks/toggle (remove)", bookmarkRemove, [200]);
 
-    // 6. Pick an exam and verify start -> save-progress (with 1 answer!) -> results protection
+    // 6. Pick an exam across all subjects and verify start -> save-progress (with 1 answer!) -> results protection
     let examId = EXPLICIT_EXAM_ID;
     const subjects = dashboard.data?.subjects || [];
     if (!examId && subjects.length > 0) {
-        const subjExams = await request("GET", `/national-exams/subjects/${subjects[0].id}/exams`, { token });
-        assertOk(`GET /national-exams/subjects/${subjects[0].id}/exams`, subjExams, [200]);
-        const accessible = (subjExams.data?.exams || []).find((e) => e.canAccess);
-        examId = accessible?.id || null;
+        for (const subject of subjects) {
+            const subjExams = await request("GET", `/national-exams/subjects/${subject.id}/exams`, { token });
+            assertOk(`GET /national-exams/subjects/${subject.id}/exams`, subjExams, [200]);
+            const accessible = (subjExams.data?.exams || []).find(
+                (e) => e.canAccess && (e.totalQuestions ?? 0) > 0
+            );
+            if (accessible) {
+                examId = accessible.id;
+                console.log(`INFO  Selected exam "${accessible.title}" (${examId})`);
+                break;
+            }
+        }
     }
 
     if (examId) {
