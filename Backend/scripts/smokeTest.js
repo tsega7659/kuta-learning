@@ -97,6 +97,7 @@ const main = async () => {
 
     // 6. Pick an exam across all subjects and verify start -> save-progress (with 1 answer!) -> results protection
     let examId = EXPLICIT_EXAM_ID;
+    let customFilter = null;
     const subjects = dashboard.data?.subjects || [];
     if (!examId && subjects.length > 0) {
         for (const subject of subjects) {
@@ -107,6 +108,10 @@ const main = async () => {
             );
             if (accessible) {
                 examId = accessible.id;
+                customFilter = {
+                    subjectId: subject.id,
+                    years: accessible.year ? [accessible.year] : undefined,
+                };
                 console.log(`INFO  Selected exam "${accessible.title}" (${examId})`);
                 break;
             }
@@ -148,9 +153,105 @@ const main = async () => {
         console.log("SKIP  No accessible exam found for start/save-progress smoke test");
     }
 
-    // 7. Custom exam history
+    // 7. Custom exam history & full parity flow
     const customHistory = await request("GET", "/student/custom-exams/history", { token });
     assertOk("GET /student/custom-exams/history", customHistory, [200]);
+
+    if (customFilter?.subjectId && customFilter?.years?.length > 0) {
+        const cStart = await request("POST", "/student/custom-exams/start", {
+            token,
+            body: {
+                subjectId: customFilter.subjectId,
+                years: customFilter.years,
+                limit: 3,
+            },
+        });
+        assertOk("POST /student/custom-exams/start (default timer)", cStart, [201]);
+        const cAttemptId = cStart.data?.attemptId;
+        const cQuestions = cStart.data?.questions || [];
+        const expectedDuration = Math.max(1, cQuestions.length * 2);
+        if (!cAttemptId || cQuestions.length === 0) {
+            throw new Error("Custom exam start returned no attemptId or questions");
+        }
+        if (cStart.data?.durationMinutes !== expectedDuration) {
+            throw new Error(
+                `Expected default durationMinutes=${expectedDuration}, got ${cStart.data?.durationMinutes}`
+            );
+        }
+        if (!Array.isArray(cStart.data?.savedAnswers) || cStart.data.savedAnswers.length !== 0) {
+            throw new Error("Expected savedAnswers: [] on custom exam start");
+        }
+        console.log(`PASS  Custom exam default timer (${expectedDuration} min for ${cQuestions.length} Qs)`);
+
+        const cq = cQuestions[0];
+        const cOpt = cq.options?.[0];
+        const cSave = await request("PUT", `/student/custom-exams/${cAttemptId}/save-progress`, {
+            token,
+            body: {
+                timeRemainingSeconds: Math.max(0, (cStart.data.timeRemainingSeconds || 120) - 5),
+                answers: [
+                    {
+                        questionId: cq.id,
+                        selectedOptionId: cOpt?.id || null,
+                        textResponse: null,
+                        isFlagged: true,
+                    },
+                ],
+            },
+        });
+        assertOk("PUT /student/custom-exams/:id/save-progress (1 flagged answer)", cSave, [200]);
+
+        const cGet = await request("GET", `/student/custom-exams/${cAttemptId}`, { token });
+        assertOk("GET /student/custom-exams/:id (resume state)", cGet, [200]);
+        if (!Array.isArray(cGet.data?.savedAnswers) || cGet.data.savedAnswers.length !== 1) {
+            throw new Error(`Expected 1 savedAnswer on resume, got ${JSON.stringify(cGet.data?.savedAnswers)}`);
+        }
+        if (cGet.data.savedAnswers[0].isFlagged !== true) {
+            throw new Error("Expected savedAnswer.isFlagged === true");
+        }
+        if (typeof cGet.data?.elapsedSeconds !== "number" || !cGet.data?.startedAt) {
+            throw new Error("Expected authoritative elapsedSeconds and startedAt on resume");
+        }
+        console.log("PASS  Custom exam resume returns savedAnswers (isFlagged) + timer fields");
+
+        const cPause = await request("POST", `/student/custom-exams/${cAttemptId}/pause`, { token });
+        assertOk("POST /student/custom-exams/:id/pause", cPause, [200]);
+        if (cPause.data?.status !== "PAUSED") {
+            throw new Error(`Expected status=PAUSED, got ${cPause.data?.status}`);
+        }
+
+        const cRetakeConflict = await request("POST", `/student/custom-exams/${cAttemptId}/retake`, { token });
+        assertOk("POST /student/custom-exams/:id/retake (blocked while paused)", cRetakeConflict, [409]);
+
+        const cResume = await request("POST", `/student/custom-exams/${cAttemptId}/resume`, { token });
+        assertOk("POST /student/custom-exams/:id/resume", cResume, [200]);
+        if (cResume.data?.status !== "IN_PROGRESS") {
+            throw new Error(`Expected status=IN_PROGRESS, got ${cResume.data?.status}`);
+        }
+
+        const cSubmit = await request("POST", `/student/custom-exams/${cAttemptId}/submit`, {
+            token,
+            body: { answers: [] },
+        });
+        assertOk("POST /student/custom-exams/:id/submit (merges saved answer)", cSubmit, [200]);
+        const merged = (cSubmit.data?.review || []).find((r) => r.questionId === cq.id);
+        if (!merged || merged.isFlagged !== true || (cOpt?.id && merged.selectedOptionId !== cOpt.id)) {
+            throw new Error("Submitted custom exam did not merge previously saved flagged answer");
+        }
+        console.log("PASS  Custom exam submit merged saved answer + isFlagged");
+
+        const cRetake = await request("POST", `/student/custom-exams/${cAttemptId}/retake`, { token });
+        assertOk("POST /student/custom-exams/:id/retake (fresh attempt)", cRetake, [201]);
+        if (!cRetake.data?.attemptId || cRetake.data.attemptId === cAttemptId) {
+            throw new Error("Retake did not create a new attemptId");
+        }
+        if (cRetake.data.status !== "IN_PROGRESS" || cRetake.data.savedAnswers?.length !== 0) {
+            throw new Error("Retake did not return fresh IN_PROGRESS state with empty savedAnswers");
+        }
+        console.log(`PASS  Custom exam retake created fresh attempt ${cRetake.data.attemptId}`);
+    } else {
+        console.log("SKIP  No accessible subject/year found for custom exam parity smoke test");
+    }
 
     console.log("\nALL SMOKE TESTS PASSED");
 };

@@ -5,6 +5,37 @@ import {
     parseYearsFilter,
 } from "./topicFilterController.js";
 
+const DEFAULT_MINUTES_PER_QUESTION = 2;
+
+const getCustomAttemptTimeRemaining = (attempt, now = Date.now()) => {
+    const durationMinutes =
+        attempt.durationMinutes ||
+        Math.max(1, (attempt.maxScore || attempt.questionIds?.length || 1) * DEFAULT_MINUTES_PER_QUESTION);
+    const durationSeconds = durationMinutes * 60;
+    const baseRemaining = attempt.timeRemainingSeconds ?? durationSeconds;
+    if (attempt.status === "PAUSED" || attempt.status === "SUBMITTED") {
+        return Math.max(0, baseRemaining);
+    }
+
+    const timerStartedAt = attempt.lastResumedAt || attempt.startedAt;
+    if (!timerStartedAt) return Math.max(0, baseRemaining);
+
+    const elapsedSeconds = Math.max(
+        0,
+        Math.floor((now - new Date(timerStartedAt).getTime()) / 1000)
+    );
+    return baseRemaining - elapsedSeconds;
+};
+
+const getCustomAttemptElapsedSeconds = (attempt, now = Date.now()) => {
+    const durationMinutes =
+        attempt.durationMinutes ||
+        Math.max(1, (attempt.maxScore || attempt.questionIds?.length || 1) * DEFAULT_MINUTES_PER_QUESTION);
+    const durationSeconds = durationMinutes * 60;
+    const remaining = Math.max(0, getCustomAttemptTimeRemaining(attempt, now));
+    return Math.max(0, durationSeconds - remaining);
+};
+
 const shuffleArray = (items) => {
     const copy = [...items];
     for (let i = copy.length - 1; i > 0; i--) {
@@ -202,7 +233,9 @@ export const startCustomExam = async (req, res) => {
 
         const parsedDuration = rawDuration ? Number(rawDuration) : null;
         const validDuration =
-            Number.isInteger(parsedDuration) && parsedDuration > 0 ? parsedDuration : null;
+            Number.isInteger(parsedDuration) && parsedDuration > 0
+                ? parsedDuration
+                : Math.max(1, selectedQuestions.length * DEFAULT_MINUTES_PER_QUESTION);
         const parsedPassingScore = Number.isFinite(Number(rawPassingScore))
             ? Math.min(100, Math.max(0, Math.round(Number(rawPassingScore))))
             : 50;
@@ -228,6 +261,7 @@ export const startCustomExam = async (req, res) => {
                 .filter(Boolean)
                 .join(" · ");
 
+        const now = new Date();
         const attempt = await prisma.customExamAttempt.create({
             data: {
                 studentId,
@@ -241,8 +275,9 @@ export const startCustomExam = async (req, res) => {
                 maxScore: selectedQuestions.length,
                 passingScore: parsedPassingScore,
                 durationMinutes: validDuration,
-                timeRemainingSeconds: validDuration ? validDuration * 60 : null,
-                startedAt: new Date(),
+                timeRemainingSeconds: validDuration * 60,
+                startedAt: now,
+                lastResumedAt: now,
             },
         });
 
@@ -272,8 +307,11 @@ export const startCustomExam = async (req, res) => {
             lockedExamsCount,
             durationMinutes: attempt.durationMinutes,
             timeRemainingSeconds: attempt.timeRemainingSeconds,
+            elapsedSeconds: 0,
+            startedAt: attempt.startedAt,
             passingScore: attempt.passingScore,
             questions: selectedQuestions.map(sanitizeQuestionForStudent),
+            savedAnswers: [],
         });
     } catch (err) {
         console.error("Start custom exam error:", err);
@@ -331,6 +369,15 @@ export const submitCustomExam = async (req, res) => {
             }
         }
 
+        const existingAnswers = await prisma.customExamAnswer.findMany({
+            where: { attemptId },
+        });
+        for (const saved of existingAnswers) {
+            if (!submittedMap.has(saved.questionId)) {
+                submittedMap.set(saved.questionId, saved);
+            }
+        }
+
         let score = 0;
         const processedAnswers = [];
         const review = [];
@@ -366,6 +413,7 @@ export const submitCustomExam = async (req, res) => {
                 questionId: q.id,
                 selectedOptionId: safeSelectedOptionId,
                 textResponse: rawText,
+                isFlagged: Boolean(userAns?.isFlagged),
                 isCorrect,
             });
 
@@ -378,6 +426,7 @@ export const submitCustomExam = async (req, res) => {
                 exam: q.exam,
                 selectedOptionId: safeSelectedOptionId,
                 textResponse: rawText,
+                isFlagged: Boolean(userAns?.isFlagged),
                 isCorrect,
                 correctOptionIds: q.options.filter((o) => o.isCorrect).map((o) => o.id),
                 explanation: q.explanation || null,
@@ -391,10 +440,11 @@ export const submitCustomExam = async (req, res) => {
         const accuracyPercentage = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
         const passed = accuracyPercentage >= (attempt.passingScore || 50);
 
+        const serverRemaining = Math.max(0, getCustomAttemptTimeRemaining(attempt));
         const parsedRemaining =
             timeRemainingSeconds !== undefined && timeRemainingSeconds !== null
-                ? Math.max(0, Math.floor(Number(timeRemainingSeconds)))
-                : attempt.timeRemainingSeconds;
+                ? Math.min(serverRemaining, Math.max(0, Math.floor(Number(timeRemainingSeconds))))
+                : serverRemaining;
 
         const updatedAttempt = await prisma.$transaction(async (tx) => {
             await tx.customExamAnswer.deleteMany({ where: { attemptId } });
@@ -409,7 +459,8 @@ export const submitCustomExam = async (req, res) => {
                     incorrectAnswers,
                     accuracyPercentage,
                     passed,
-                    timeRemainingSeconds: Number.isFinite(parsedRemaining) ? parsedRemaining : null,
+                    timeRemainingSeconds: Number.isFinite(parsedRemaining) ? parsedRemaining : serverRemaining,
+                    lastResumedAt: null,
                     submittedAt: new Date(),
                 },
             });
@@ -527,6 +578,10 @@ export const getCustomExamAttempt = async (req, res) => {
         const answerByQuestionId = new Map(attempt.answers.map((a) => [a.questionId, a]));
 
         const isSubmitted = attempt.status === "SUBMITTED";
+        const effectiveDuration =
+            attempt.durationMinutes ||
+            Math.max(1, (attempt.maxScore || attempt.questionIds.length || 1) * DEFAULT_MINUTES_PER_QUESTION);
+        const now = Date.now();
         res.json({
             attemptId: attempt.id,
             status: attempt.status,
@@ -542,10 +597,17 @@ export const getCustomExamAttempt = async (req, res) => {
             incorrectAnswers: attempt.incorrectAnswers,
             accuracyPercentage: attempt.accuracyPercentage,
             passed: attempt.passed,
-            durationMinutes: attempt.durationMinutes,
-            timeRemainingSeconds: attempt.timeRemainingSeconds,
+            durationMinutes: effectiveDuration,
+            timeRemainingSeconds: Math.max(0, getCustomAttemptTimeRemaining(attempt, now)),
+            elapsedSeconds: getCustomAttemptElapsedSeconds(attempt, now),
             startedAt: attempt.startedAt,
             submittedAt: attempt.submittedAt,
+            savedAnswers: attempt.answers.map((a) => ({
+                questionId: a.questionId,
+                selectedOptionId: a.selectedOptionId,
+                textResponse: a.textResponse,
+                isFlagged: Boolean(a.isFlagged),
+            })),
             questions: orderedQuestions.map((q) => {
                 const ans = answerByQuestionId.get(q.id);
                 if (!isSubmitted) {
@@ -557,6 +619,7 @@ export const getCustomExamAttempt = async (req, res) => {
                         ? {
                               selectedOptionId: ans.selectedOptionId,
                               textResponse: ans.textResponse,
+                              isFlagged: Boolean(ans.isFlagged),
                               isCorrect: ans.isCorrect,
                           }
                         : null,
@@ -566,5 +629,312 @@ export const getCustomExamAttempt = async (req, res) => {
     } catch (err) {
         console.error("Get custom exam attempt error:", err);
         res.status(500).json({ message: "Failed to load custom exam attempt" });
+    }
+};
+
+// ── PUT /api/student/custom-exams/:attemptId/save-progress ────────────────────
+export const saveCustomExamProgress = async (req, res) => {
+    try {
+        const studentId = req.user.id;
+        const { attemptId } = req.params;
+        const { answers, timeRemainingSeconds } = req.body || {};
+
+        const attempt = await prisma.customExamAttempt.findUnique({
+            where: { id: attemptId },
+        });
+        if (!attempt || attempt.studentId !== studentId) {
+            return res.status(404).json({ message: "Custom exam attempt not found" });
+        }
+        if (attempt.status !== "IN_PROGRESS") {
+            return res.status(400).json({
+                message: "Cannot save progress for a custom exam that is not in progress",
+            });
+        }
+
+        const serverRemaining = getCustomAttemptTimeRemaining(attempt);
+        if (serverRemaining < -600) {
+            return res.status(400).json({
+                message: "Exam time limit has expired.",
+                timeExpired: true,
+            });
+        }
+
+        const clampedServerRemaining = Math.max(0, serverRemaining);
+        let requestedRemaining = clampedServerRemaining;
+        if (timeRemainingSeconds !== undefined && timeRemainingSeconds !== null) {
+            const parsed = Number(timeRemainingSeconds);
+            if (!Number.isFinite(parsed) || parsed < 0) {
+                return res.status(400).json({
+                    message: "timeRemainingSeconds must be a non-negative number",
+                });
+            }
+            requestedRemaining = Math.floor(parsed);
+        }
+        const savedRemainingSeconds = Math.max(0, Math.min(requestedRemaining, clampedServerRemaining));
+
+        if (Array.isArray(answers) && answers.length > 0) {
+            const deduped = new Map();
+            for (const ans of answers) {
+                if (ans && ans.questionId) deduped.set(ans.questionId, ans);
+            }
+            const validAnswers = Array.from(deduped.values());
+            const permittedIds = new Set(attempt.questionIds || []);
+            if (validAnswers.some((ans) => !permittedIds.has(ans.questionId))) {
+                return res.status(400).json({
+                    message: "Answers include questions outside this custom exam attempt",
+                });
+            }
+
+            const questions = await prisma.examQuestion.findMany({
+                where: { id: { in: validAnswers.map((a) => a.questionId) } },
+                select: { id: true, options: { select: { id: true } } },
+            });
+            const optionsByQuestion = new Map(
+                questions.map((q) => [q.id, new Set(q.options.map((o) => o.id))])
+            );
+            if (
+                validAnswers.some(
+                    (ans) =>
+                        ans.selectedOptionId &&
+                        !optionsByQuestion.get(ans.questionId)?.has(ans.selectedOptionId)
+                )
+            ) {
+                return res.status(400).json({
+                    message: "Answers include an invalid selectedOptionId for the question",
+                });
+            }
+
+            await prisma.$transaction([
+                prisma.customExamAnswer.deleteMany({
+                    where: {
+                        attemptId,
+                        questionId: { in: validAnswers.map((a) => a.questionId) },
+                    },
+                }),
+                prisma.customExamAnswer.createMany({
+                    data: validAnswers.map((ans) => ({
+                        attemptId,
+                        questionId: ans.questionId,
+                        selectedOptionId: ans.selectedOptionId || null,
+                        textResponse: typeof ans.textResponse === "string" ? ans.textResponse : null,
+                        isFlagged: Boolean(ans.isFlagged),
+                        isCorrect: false,
+                    })),
+                }),
+            ]);
+        }
+
+        await prisma.customExamAttempt.update({
+            where: { id: attemptId },
+            data: {
+                timeRemainingSeconds: savedRemainingSeconds,
+                lastResumedAt: new Date(),
+            },
+        });
+
+        res.json({
+            message: "Progress saved successfully",
+            timeRemainingSeconds: Math.max(0, savedRemainingSeconds),
+        });
+    } catch (err) {
+        console.error("Save custom exam progress error:", err);
+        res.status(500).json({ message: "Server error saving custom exam progress" });
+    }
+};
+
+// ── POST /api/student/custom-exams/:attemptId/pause ───────────────────────────
+export const pauseCustomExam = async (req, res) => {
+    try {
+        const studentId = req.user.id;
+        const { attemptId } = req.params;
+
+        const attempt = await prisma.customExamAttempt.findUnique({ where: { id: attemptId } });
+        if (!attempt || attempt.studentId !== studentId) {
+            return res.status(404).json({ message: "Custom exam attempt not found" });
+        }
+        if (attempt.status === "PAUSED") {
+            return res.json({
+                message: "Custom exam attempt is already paused",
+                attemptId,
+                status: attempt.status,
+                timeRemainingSeconds: Math.max(0, attempt.timeRemainingSeconds ?? 0),
+            });
+        }
+        if (attempt.status !== "IN_PROGRESS") {
+            return res.status(400).json({
+                message: "Cannot pause a custom exam that is not in progress",
+            });
+        }
+
+        const remainingSeconds = getCustomAttemptTimeRemaining(attempt);
+        if (remainingSeconds <= 0) {
+            return res.status(400).json({
+                message: "Exam time limit has expired.",
+                timeExpired: true,
+            });
+        }
+
+        const paused = await prisma.customExamAttempt.update({
+            where: { id: attemptId },
+            data: {
+                status: "PAUSED",
+                timeRemainingSeconds: remainingSeconds,
+                lastResumedAt: null,
+            },
+        });
+
+        res.json({
+            message: "Custom exam attempt paused",
+            attemptId,
+            status: paused.status,
+            timeRemainingSeconds: paused.timeRemainingSeconds,
+        });
+    } catch (err) {
+        console.error("Pause custom exam error:", err);
+        res.status(500).json({ message: "Server error pausing custom exam attempt" });
+    }
+};
+
+// ── POST /api/student/custom-exams/:attemptId/resume ──────────────────────────
+export const resumeCustomExam = async (req, res) => {
+    try {
+        const studentId = req.user.id;
+        const { attemptId } = req.params;
+
+        const attempt = await prisma.customExamAttempt.findUnique({ where: { id: attemptId } });
+        if (!attempt || attempt.studentId !== studentId) {
+            return res.status(404).json({ message: "Custom exam attempt not found" });
+        }
+        if (attempt.status === "IN_PROGRESS") {
+            return res.json({
+                message: "Custom exam attempt is already in progress",
+                attemptId,
+                status: attempt.status,
+                timeRemainingSeconds: Math.max(0, getCustomAttemptTimeRemaining(attempt)),
+            });
+        }
+        if (attempt.status !== "PAUSED") {
+            return res.status(400).json({
+                message: "Cannot resume a custom exam that is not paused",
+            });
+        }
+        if ((attempt.timeRemainingSeconds ?? 0) <= 0) {
+            return res.status(400).json({
+                message: "Exam time limit has expired.",
+                timeExpired: true,
+            });
+        }
+
+        const resumed = await prisma.customExamAttempt.update({
+            where: { id: attemptId },
+            data: {
+                status: "IN_PROGRESS",
+                lastResumedAt: new Date(),
+            },
+        });
+
+        res.json({
+            message: "Custom exam attempt resumed",
+            attemptId,
+            status: resumed.status,
+            timeRemainingSeconds: resumed.timeRemainingSeconds,
+        });
+    } catch (err) {
+        console.error("Resume custom exam error:", err);
+        res.status(500).json({ message: "Server error resuming custom exam attempt" });
+    }
+};
+
+// ── POST /api/student/custom-exams/:attemptId/retake ──────────────────────────
+export const retakeCustomExam = async (req, res) => {
+    try {
+        const studentId = req.user.id;
+        const { attemptId } = req.params;
+
+        const previous = await prisma.customExamAttempt.findUnique({
+            where: { id: attemptId },
+            include: {
+                subject: { select: { id: true, name: true, code: true } },
+                topic: { select: { id: true, name: true } },
+            },
+        });
+        if (!previous || previous.studentId !== studentId) {
+            return res.status(404).json({ message: "Custom exam attempt not found" });
+        }
+        if (previous.status === "IN_PROGRESS" || previous.status === "PAUSED") {
+            return res.status(409).json({
+                message: "An attempt for this custom exam is already in progress.",
+                attemptId: previous.id,
+            });
+        }
+
+        const questions = await prisma.examQuestion.findMany({
+            where: { id: { in: previous.questionIds } },
+            include: {
+                topic: { select: { id: true, name: true } },
+                exam: {
+                    select: {
+                        id: true,
+                        title: true,
+                        year: true,
+                        gradeLevel: true,
+                        subjectId: true,
+                    },
+                },
+                options: { orderBy: { order: "asc" } },
+            },
+        });
+        const byId = new Map(questions.map((q) => [q.id, q]));
+        const orderedQuestions = previous.questionIds.map((id) => byId.get(id)).filter(Boolean);
+
+        if (orderedQuestions.length === 0) {
+            return res.status(404).json({ message: "No questions available to retake this custom exam." });
+        }
+
+        const effectiveDuration =
+            previous.durationMinutes ||
+            Math.max(1, orderedQuestions.length * DEFAULT_MINUTES_PER_QUESTION);
+        const now = new Date();
+
+        const freshAttempt = await prisma.customExamAttempt.create({
+            data: {
+                studentId,
+                subjectId: previous.subjectId,
+                gradeLevel: previous.gradeLevel,
+                topicId: previous.topicId,
+                year: previous.year,
+                title: previous.title,
+                questionIds: orderedQuestions.map((q) => q.id),
+                status: "IN_PROGRESS",
+                maxScore: orderedQuestions.length,
+                passingScore: previous.passingScore,
+                durationMinutes: effectiveDuration,
+                timeRemainingSeconds: effectiveDuration * 60,
+                startedAt: now,
+                lastResumedAt: now,
+            },
+        });
+
+        res.status(201).json({
+            attemptId: freshAttempt.id,
+            status: freshAttempt.status,
+            title: freshAttempt.title,
+            subject: previous.subject,
+            topic: previous.topic,
+            topicId: freshAttempt.topicId,
+            year: freshAttempt.year,
+            gradeLevel: freshAttempt.gradeLevel,
+            totalQuestions: orderedQuestions.length,
+            durationMinutes: freshAttempt.durationMinutes,
+            timeRemainingSeconds: freshAttempt.timeRemainingSeconds,
+            elapsedSeconds: 0,
+            startedAt: freshAttempt.startedAt,
+            passingScore: freshAttempt.passingScore,
+            questions: orderedQuestions.map(sanitizeQuestionForStudent),
+            savedAnswers: [],
+        });
+    } catch (err) {
+        console.error("Retake custom exam error:", err);
+        res.status(500).json({ message: "Failed to retake custom exam" });
     }
 };
