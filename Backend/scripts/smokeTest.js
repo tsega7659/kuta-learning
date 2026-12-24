@@ -119,13 +119,23 @@ const main = async () => {
     }
 
     if (examId) {
-        const started = await request("POST", `/national-exams/${examId}/start`, { token });
+        let started = await request("POST", `/national-exams/${examId}/start`, { token });
         assertOk(`POST /national-exams/${examId}/start`, started, [200]);
-        const { attemptId, status, questions, timeRemainingSeconds } = started.data || {};
+        let { attemptId, status, questions, timeRemainingSeconds } = started.data || {};
+        if (attemptId && status === "IN_PROGRESS" && (timeRemainingSeconds ?? 1) <= 0) {
+            console.log(`INFO  Resumed attempt ${attemptId} expired; submitting and starting a fresh retake`);
+            await request("POST", `/national-exams/attempts/${attemptId}/submit`, {
+                token,
+                body: { answers: [] },
+            });
+            started = await request("POST", `/national-exams/${examId}/retake`, { token });
+            assertOk(`POST /national-exams/${examId}/retake`, started, [200, 201]);
+            ({ attemptId, status, questions, timeRemainingSeconds } = started.data || {});
+        }
         if (attemptId && status === "IN_PROGRESS" && Array.isArray(questions) && questions.length > 0) {
             const firstQ = questions[0];
             const firstOpt = firstQ.options?.[0];
-            const save = await request("PUT", `/national-exams/attempts/${attemptId}/save-progress`, {
+            let save = await request("PUT", `/national-exams/attempts/${attemptId}/save-progress`, {
                 token,
                 body: {
                     timeRemainingSeconds: Math.max(0, (timeRemainingSeconds || 600) - 5),
@@ -139,6 +149,30 @@ const main = async () => {
                     ],
                 },
             });
+            if (save.status === 400 && save.data?.timeExpired) {
+                console.log(`INFO  Attempt ${attemptId} hit server grace expiry; submitting and retrying`);
+                await request("POST", `/national-exams/attempts/${attemptId}/submit`, {
+                    token,
+                    body: { answers: [] },
+                });
+                started = await request("POST", `/national-exams/${examId}/retake`, { token });
+                assertOk(`POST /national-exams/${examId}/retake`, started, [200, 201]);
+                ({ attemptId, status, questions, timeRemainingSeconds } = started.data || {});
+                save = await request("PUT", `/national-exams/attempts/${attemptId}/save-progress`, {
+                    token,
+                    body: {
+                        timeRemainingSeconds: Math.max(0, (timeRemainingSeconds || 600) - 5),
+                        answers: [
+                            {
+                                questionId: firstQ.id,
+                                selectedOptionId: firstOpt?.id || null,
+                                textResponse: null,
+                                isFlagged: false,
+                            },
+                        ],
+                    },
+                });
+            }
             assertOk("PUT /national-exams/attempts/:id/save-progress (1 answer)", save, [200]);
 
             const leakCheck = await request("GET", `/national-exams/attempts/${attemptId}`, { token });
