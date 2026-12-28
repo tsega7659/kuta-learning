@@ -659,27 +659,39 @@ model StudentExamAccess {
   @@index([studentId, gradeLevel, subjectId])
 }
 
+enum PaymentMethod {
+  CHAPA
+  SCREENSHOT
+}
+
 model StudentExamPurchase {
-  id                 String              @id @default(uuid())
-  studentId          String
-  student            User                @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  scopeLevel         PurchaseScope       @default(EXAM)
-  examId             String?
-  exam               NationalExam?       @relation(fields: [examId], references: [id], onDelete: Cascade)
-  subjectId          String?
-  subject            ExamSubject?        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
-  gradeLevel         Int?
-  year               Int?
-  examIds            String[]            @default([])
-  subjectIds         String[]            @default([])
-  allSubjects        Boolean             @default(false)
-  includesExams      Boolean             @default(true)
-  includesShortNotes Boolean             @default(false)
-  amount             Float
-  status             ExamPurchaseStatus  @default(PENDING)
-  paidAt             DateTime?
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  id                   String              @id @default(uuid())
+  studentId            String
+  student              User                @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  scopeLevel           PurchaseScope       @default(EXAM)
+  examId               String?
+  exam                 NationalExam?       @relation(fields: [examId], references: [id], onDelete: Cascade)
+  subjectId            String?
+  subject              ExamSubject?        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  gradeLevel           Int?
+  year                 Int?
+  examIds              String[]            @default([])
+  subjectIds           String[]            @default([])
+  allSubjects          Boolean             @default(false)
+  includesExams        Boolean             @default(true)
+  includesShortNotes   Boolean             @default(false)
+  amount               Float
+  status               ExamPurchaseStatus  @default(PENDING)
+  paymentMethod        PaymentMethod       @default(CHAPA)
+  paymentScreenshotUrl String?
+  paymentReference     String?
+  paymentNotes         String?
+  rejectionReason      String?
+  reviewedById         String?
+  reviewedAt           DateTime?
+  paidAt               DateTime?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
 
   @@index([studentId, examId, status])
   @@index([studentId, status, scopeLevel, gradeLevel])

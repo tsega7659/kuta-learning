@@ -450,9 +450,29 @@ export const createStudentPurchaseRequest = async (
         stream: rawStream = null,
         includesExams = true,
         includesShortNotes = false,
+        paymentMethod = "CHAPA",
+        paymentReference = null,
+        paymentNotes = null,
     },
     db = prisma
 ) => {
+    const normalizedPaymentMethod = String(paymentMethod || "CHAPA").toUpperCase();
+    if (!["CHAPA", "SCREENSHOT"].includes(normalizedPaymentMethod)) {
+        throw new PurchaseError(400, "paymentMethod must be CHAPA or SCREENSHOT");
+    }
+    const cleanPaymentReference =
+        typeof paymentReference === "string" && paymentReference.trim()
+            ? paymentReference.trim().slice(0, 120)
+            : null;
+    const cleanPaymentNotes =
+        typeof paymentNotes === "string" && paymentNotes.trim()
+            ? paymentNotes.trim().slice(0, 500)
+            : null;
+    const paymentMeta = {
+        paymentMethod: normalizedPaymentMethod,
+        paymentReference: cleanPaymentReference,
+        paymentNotes: cleanPaymentNotes,
+    };
     if (typeof includesExams !== "boolean") {
         throw new PurchaseError(400, "includesExams must be a boolean");
     }
@@ -540,6 +560,7 @@ export const createStudentPurchaseRequest = async (
                 includesExams,
                 includesShortNotes,
                 amount,
+                ...paymentMeta,
             },
             include: purchaseInclude,
         });
@@ -669,6 +690,7 @@ export const createStudentPurchaseRequest = async (
                 includesExams: targetExamIds.length > 0,
                 includesShortNotes: targetSubjectIds.length > 0,
                 amount,
+                ...paymentMeta,
             },
             include: purchaseInclude,
         });
@@ -793,6 +815,7 @@ export const createStudentPurchaseRequest = async (
                 includesExams: examSubjectsToUnlock.length > 0,
                 includesShortNotes: notesSubjectsToUnlock.length > 0,
                 amount: totalAmount,
+                ...paymentMeta,
             },
             include: purchaseInclude,
         });
@@ -913,6 +936,7 @@ export const createStudentPurchaseRequest = async (
                 includesExams: needsExams,
                 includesShortNotes: needsNotes,
                 amount: examsAmount + notesAmount,
+                ...paymentMeta,
             },
             include: purchaseInclude,
         });
@@ -1035,6 +1059,7 @@ export const createStudentPurchaseRequest = async (
             includesExams: needsExams,
             includesShortNotes: needsShortNotes,
             amount: examsAmount + notesAmount,
+            ...paymentMeta,
         },
         include: purchaseInclude,
     });

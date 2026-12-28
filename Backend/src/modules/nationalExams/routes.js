@@ -35,6 +35,10 @@ import {
 } from "./controllers.js";
 import { authenticateToken } from "../../middlewares/authenticateToken.js";
 import { requireRole } from "../../middlewares/requireRole.js";
+import {
+    screenshotUpload,
+    uploadPurchaseScreenshot,
+} from "./purchaseScreenshotController.js";
 
 const router = Router();
 
@@ -53,6 +57,13 @@ router.get("/recommendations", authenticateToken, requireRole(["STUDENT"]), getE
 router.get("/subjects/:subjectId/exams", authenticateToken, getExamsBySubject);
 router.get("/purchases", authenticateToken, requireRole(["STUDENT"]), getStudentExamPurchases);
 router.post("/purchases", authenticateToken, requireRole(["STUDENT"]), createBundleExamPurchase);
+router.post(
+    "/purchases/:purchaseId/screenshot",
+    authenticateToken,
+    requireRole(["STUDENT"]),
+    screenshotUpload.single("screenshot"),
+    uploadPurchaseScreenshot
+);
 router.post("/:examId/purchases", authenticateToken, requireRole(["STUDENT"]), createExamPurchase);
 
 // Exam taking & attempts

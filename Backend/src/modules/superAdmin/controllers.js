@@ -2,7 +2,10 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../prisma.js";
 import { sendLicenseBatchEmail } from "../../services/emailService.js";
-import { selectExamPricingRule } from "../nationalExams/accessService.js";
+import {
+    isShortNotesPaidFromRules,
+    selectExamPricingRule,
+} from "../nationalExams/accessService.js";
 
 const KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -586,7 +589,13 @@ export const confirmExamPurchase = async (req, res) => {
 
         const updated = await prisma.studentExamPurchase.update({
             where: { id: purchaseId },
-            data: { status: "PAID", paidAt: new Date() },
+            data: {
+                status: "PAID",
+                paidAt: new Date(),
+                rejectionReason: null,
+                reviewedById: req.user?.id || null,
+                reviewedAt: new Date(),
+            },
         });
         res.json({
             message: "Payment confirmed and access granted",
@@ -612,9 +621,19 @@ export const cancelExamPurchase = async (req, res) => {
             return res.json({ message: "Purchase is already cancelled", purchase });
         }
 
+        const rejectionReason =
+            typeof req.body?.reason === "string" && req.body.reason.trim()
+                ? req.body.reason.trim().slice(0, 500)
+                : null;
+
         const updated = await prisma.studentExamPurchase.update({
             where: { id: purchaseId },
-            data: { status: "CANCELLED" },
+            data: {
+                status: "CANCELLED",
+                rejectionReason,
+                reviewedById: req.user?.id || null,
+                reviewedAt: new Date(),
+            },
         });
         res.json({ message: "Purchase request cancelled", purchase: updated });
     } catch (err) {
@@ -909,6 +928,55 @@ export const generateLicenseBatch = async (req, res) => {
         if (!coversAllSubjects && subjectId && !subject) return res.status(404).json({ message: "Subject not found" });
         if (!coversAllSubjects && !subject) {
             return res.status(400).json({ message: "Choose a subject or select allSubjects" });
+        }
+
+        // Enforce: activation codes may only target PAID/PREVIEW exams or PAID short notes
+        const activeRules = await prisma.examPricingRule.findMany({
+            where: { isActive: true },
+            orderBy: { updatedAt: "desc" },
+        });
+        const candidateExams = await prisma.nationalExam.findMany({
+            where: {
+                gradeLevel: parsedGrade,
+                year: { gte: parsedStart, lte: parsedEnd },
+                ...(coversAllSubjects ? {} : { subjectId }),
+            },
+            select: {
+                id: true,
+                subjectId: true,
+                gradeLevel: true,
+                year: true,
+                isPremium: true,
+            },
+        });
+        const hasEligibleExam = candidateExams.some((exam) => {
+            const rule = selectExamPricingRule(exam, activeRules);
+            const accessType = rule?.accessType || (exam.isPremium ? "PAID" : "FREE");
+            return accessType === "PAID" || accessType === "PREVIEW";
+        });
+        let hasEligibleShortNotes = false;
+        if (includeShortNotes) {
+            if (coversAllSubjects) {
+                const gradeSubjects = await prisma.examSubject.findMany({
+                    where: { gradeLevels: { has: parsedGrade } },
+                    select: { id: true },
+                });
+                hasEligibleShortNotes = gradeSubjects.some((s) =>
+                    isShortNotesPaidFromRules(s.id, parsedGrade, activeRules)
+                );
+            } else {
+                hasEligibleShortNotes = isShortNotesPaidFromRules(
+                    subjectId,
+                    parsedGrade,
+                    activeRules
+                );
+            }
+        }
+        if (!hasEligibleExam && !hasEligibleShortNotes) {
+            return res.status(400).json({
+                message:
+                    "Activation codes can only be generated for PAID or PREVIEW exams or PAID short notes. All items in the selected scope are currently FREE.",
+            });
         }
 
         const codes = await generateUniqueCodes(parsedGrade, subject, parsedQty);

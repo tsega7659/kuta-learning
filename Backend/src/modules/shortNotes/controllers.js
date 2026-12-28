@@ -241,6 +241,9 @@ export const createShortNotesPurchase = async (req, res) => {
         subjectIds,
         gradeLevel,
         stream,
+        paymentMethod,
+        paymentReference,
+        paymentNotes,
     } = req.body || {};
 
     try {
@@ -266,6 +269,9 @@ export const createShortNotesPurchase = async (req, res) => {
             stream: stream ?? context.stream,
             includesExams: false,
             includesShortNotes: true,
+            paymentMethod,
+            paymentReference,
+            paymentNotes,
         });
 
         res.status(201).json({
@@ -844,6 +850,181 @@ export const downloadChapterPdf = async (req, res) => {
     } catch (err) {
         console.error("Error in downloadChapterPdf:", err);
         res.status(500).json({ message: "Server error", detail: err.message });
+    }
+};
+
+// ── GET /api/short-notes/download-all ─────────────────────────────────────────
+// Returns all accessible short notes (structured text + PDF URLs + downloadable file list)
+// for offline download/caching in the mobile app.
+export const downloadAllShortNotes = async (req, res) => {
+    try {
+        const { gradeLevel, stream } = await getStudentContext(req);
+        const subjectId = req.query.subjectId ? String(req.query.subjectId).trim() : null;
+        const includeLocked = String(req.query.includeLocked || "false").toLowerCase() === "true";
+        const isStudent = req.user?.role === "STUDENT";
+        const matchingGrades = [9, 10, 11, 12].includes(gradeLevel)
+            ? [9, 10, 11, 12]
+            : [gradeLevel];
+
+        const chapters = await prisma.noteChapter.findMany({
+            where: {
+                gradeLevel: { in: matchingGrades },
+                ...(subjectId ? { subjectId } : {}),
+                ...(stream
+                    ? { OR: [{ stream: null }, { stream: "COMMON" }, { stream }] }
+                    : {}),
+            },
+            orderBy: [{ subjectId: "asc" }, { gradeLevel: "asc" }, { order: "asc" }],
+            include: {
+                subject: { select: { id: true, name: true, code: true } },
+                notes: {
+                    orderBy: { order: "asc" },
+                    include: {
+                        topic: { select: { id: true, name: true } },
+                    },
+                },
+                ...(isStudent
+                    ? {
+                          progress: {
+                              where: { studentId: req.user.id },
+                              select: { readPercentage: true, isRead: true, completedAt: true },
+                          },
+                      }
+                    : {}),
+            },
+        });
+
+        const accessCache = new Map();
+        const getSubjectAccess = async (subId, gLevel) => {
+            const key = `${subId}:${gLevel}`;
+            if (accessCache.has(key)) return accessCache.get(key);
+            const isPaid = await getShortNotesAccessRequirement(subId, gLevel);
+            const hasAccess =
+                !isPaid ||
+                !isStudent ||
+                (await studentHasShortNotesAccess(req.user.id, subId, gLevel));
+            const state = { isPaid, hasAccess };
+            accessCache.set(key, state);
+            return state;
+        };
+
+        const accessibleChapters = [];
+        const lockedChapters = [];
+        const lockedSubjectsMap = new Map();
+        const downloadableFiles = [];
+        const seenUrls = new Set();
+
+        const pushFile = (url, type, meta) => {
+            if (!url || typeof url !== "string" || seenUrls.has(url)) return;
+            seenUrls.add(url);
+            downloadableFiles.push({ url, type, ...meta });
+        };
+
+        for (const ch of chapters) {
+            const { isPaid, hasAccess } = await getSubjectAccess(ch.subjectId, ch.gradeLevel);
+            const prog = Array.isArray(ch.progress) ? ch.progress[0] : null;
+
+            if (!hasAccess) {
+                lockedSubjectsMap.set(ch.subjectId, {
+                    subjectId: ch.subjectId,
+                    subjectName: ch.subject?.name || "Subject",
+                    gradeLevel: ch.gradeLevel,
+                });
+                lockedChapters.push({
+                    id: ch.id,
+                    title: ch.title,
+                    subjectId: ch.subjectId,
+                    subject: ch.subject,
+                    gradeLevel: ch.gradeLevel,
+                    order: ch.order,
+                    isPremium: true,
+                    isAccessible: false,
+                    notesCount: ch.notes.length,
+                    hasPdf: Boolean(ch.pdfUrl),
+                });
+                continue;
+            }
+
+            pushFile(ch.pdfUrl, "PDF", {
+                chapterId: ch.id,
+                noteId: null,
+                title: ch.title,
+            });
+
+            const formattedNotes = ch.notes.map((n) => {
+                if (n.pdfUrl) {
+                    pushFile(n.pdfUrl, "PDF", {
+                        chapterId: ch.id,
+                        noteId: n.id,
+                        title: n.title,
+                    });
+                }
+                if (n.imageUrl) {
+                    pushFile(n.imageUrl, "IMAGE", {
+                        chapterId: ch.id,
+                        noteId: n.id,
+                        title: n.title,
+                    });
+                }
+                for (const embeddedUrl of extractUploadUrlsFromText(n.content || "")) {
+                    pushFile(embeddedUrl, embeddedUrl.toLowerCase().endsWith(".pdf") ? "PDF" : "IMAGE", {
+                        chapterId: ch.id,
+                        noteId: n.id,
+                        title: n.title,
+                    });
+                }
+
+                return {
+                    id: n.id,
+                    title: n.title,
+                    subtitle: n.subtitle,
+                    description: n.description,
+                    content: n.content,
+                    imageUrl: n.imageUrl,
+                    pdfUrl: n.pdfUrl,
+                    topicId: n.topicId,
+                    topic: n.topic || null,
+                    order: n.order,
+                    format: n.pdfUrl ? "PDF" : "TEXT",
+                    updatedAt: n.updatedAt,
+                };
+            });
+
+            accessibleChapters.push({
+                id: ch.id,
+                title: ch.title,
+                description: ch.description,
+                subjectId: ch.subjectId,
+                subject: ch.subject,
+                gradeLevel: ch.gradeLevel,
+                stream: ch.stream,
+                order: ch.order,
+                pdfUrl: ch.pdfUrl,
+                isPremium: isPaid,
+                isAccessible: true,
+                readPercentage: prog?.readPercentage ?? 0,
+                isRead: prog?.isRead ?? false,
+                completedAt: prog?.completedAt ?? null,
+                updatedAt: ch.updatedAt,
+                notes: formattedNotes,
+            });
+        }
+
+        res.json({
+            gradeLevel,
+            stream,
+            generatedAt: new Date().toISOString(),
+            totalChapters: chapters.length,
+            accessibleChaptersCount: accessibleChapters.length,
+            lockedChaptersCount: lockedChapters.length,
+            lockedSubjects: Array.from(lockedSubjectsMap.values()),
+            downloadableFilesCount: downloadableFiles.length,
+            downloadableFiles,
+            chapters: includeLocked ? [...accessibleChapters, ...lockedChapters] : accessibleChapters,
+        });
+    } catch (err) {
+        console.error("Error in downloadAllShortNotes:", err);
+        res.status(500).json({ message: "Failed to prepare short notes for offline download" });
     }
 };
 

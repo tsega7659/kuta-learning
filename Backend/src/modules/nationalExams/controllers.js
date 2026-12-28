@@ -632,6 +632,7 @@ export const createExamPurchase = async (req, res) => {
     const { examId } = req.params;
     const studentId = req.user.id;
     const includesShortNotes = req.body?.includesShortNotes ?? false;
+    const { paymentMethod, paymentReference, paymentNotes } = req.body || {};
 
     try {
         const { purchase } = await createStudentPurchaseRequest({
@@ -640,6 +641,9 @@ export const createExamPurchase = async (req, res) => {
             examId,
             includesExams: true,
             includesShortNotes,
+            paymentMethod,
+            paymentReference,
+            paymentNotes,
         });
 
         res.status(201).json({
@@ -670,6 +674,9 @@ export const createBundleExamPurchase = async (req, res) => {
         stream,
         includesExams = true,
         includesShortNotes = false,
+        paymentMethod,
+        paymentReference,
+        paymentNotes,
     } = req.body || {};
 
     try {
@@ -705,6 +712,9 @@ export const createBundleExamPurchase = async (req, res) => {
             stream,
             includesExams,
             includesShortNotes,
+            paymentMethod,
+            paymentReference,
+            paymentNotes,
         });
 
         res.status(201).json({
