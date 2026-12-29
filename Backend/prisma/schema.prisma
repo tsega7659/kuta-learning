@@ -686,6 +686,9 @@ model StudentExamPurchase {
   paymentScreenshotUrl String?
   paymentReference     String?
   paymentNotes         String?
+  chapaTxRef           String?             @unique
+  chapaCheckoutUrl     String?
+  chapaReference       String?
   rejectionReason      String?
   reviewedById         String?
   reviewedAt           DateTime?

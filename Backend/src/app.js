@@ -22,7 +22,13 @@ app.use(
     })
 );
 
-app.use(express.json());
+app.use(
+    express.json({
+        verify: (req, _res, buf) => {
+            req.rawBody = buf;
+        },
+    })
+);
 app.use(morgan("dev"));
 
 const nationalExamImportPaths = new Set([
@@ -67,6 +73,7 @@ import nationalExamRoutes from "./modules/nationalExams/routes.js";
 import nationalExamImportRoutes from "./modules/nationalExams/importRoutes.js";
 import shortNotesRoutes from "./modules/shortNotes/routes.js";
 import bookmarkRoutes from "./modules/bookmarks/routes.js";
+import paymentsRoutes from "./modules/payments/routes.js";
 import superAdminRoutes from "./modules/superAdmin/routes.js";
 import studentRedeemRoutes from "./modules/students/redeemRoutes.js";
 import { getAttempt } from "./modules/quizzes/controllers.js";
@@ -90,6 +97,7 @@ app.use("/api/national-exams", nationalExamImportRoutes);
 app.use("/api/v1/exams", nationalExamImportRoutes);
 app.use("/api/short-notes", shortNotesRoutes);
 app.use("/api/bookmarks", bookmarkRoutes);
+app.use("/api/payments", paymentsRoutes);
 app.use("/api/super-admin", superAdminRoutes);
 app.use("/api/student", studentRedeemRoutes);
 app.get("/api/quiz-attempts/:id", authenticateToken, getAttempt);

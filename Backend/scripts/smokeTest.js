@@ -287,6 +287,137 @@ const main = async () => {
         console.log("SKIP  No accessible subject/year found for custom exam parity smoke test");
     }
 
+    // 8. Short notes download-all (offline manifest)
+    const downloadAll = await request("GET", "/short-notes/download-all", { token });
+    assertOk("GET /short-notes/download-all", downloadAll, [200]);
+    if (
+        !Array.isArray(downloadAll.data?.chapters) ||
+        !Array.isArray(downloadAll.data?.downloadableFiles) ||
+        typeof downloadAll.data?.accessibleChaptersCount !== "number"
+    ) {
+        throw new Error("download-all response missing expected chapters/downloadableFiles/counts");
+    }
+    console.log(
+        `PASS  download-all returned ${downloadAll.data.accessibleChaptersCount} accessible / ${downloadAll.data.lockedChaptersCount} locked chapters, ${downloadAll.data.downloadableFiles.length} downloadable files`
+    );
+
+    // 9. Topic recommendations (both directions: note->exams & exam->notes)
+    let topicId = null;
+    for (const ch of downloadAll.data.chapters || []) {
+        const noteWithTopic = (ch.notes || []).find((n) => n.topicId);
+        if (noteWithTopic?.topicId) {
+            topicId = noteWithTopic.topicId;
+            break;
+        }
+    }
+    if (!topicId && subjects.length > 0) {
+        for (const subject of subjects) {
+            const topicsRes = await request("GET", `/student/subjects/${subject.id}/topics`, { token });
+            if (topicsRes.status === 200 && Array.isArray(topicsRes.data?.topics) && topicsRes.data.topics.length > 0) {
+                topicId = topicsRes.data.topics[0].id;
+                break;
+            }
+        }
+    }
+    if (topicId) {
+        const examRecs = await request("GET", `/national-exams/recommendations?topicId=${topicId}`, { token });
+        assertOk("GET /national-exams/recommendations?topicId=...", examRecs, [200]);
+        if (!Array.isArray(examRecs.data?.recommendedExams) || !Array.isArray(examRecs.data?.sampleQuestions)) {
+            throw new Error("national-exams/recommendations missing recommendedExams/sampleQuestions arrays");
+        }
+        console.log(
+            `PASS  Topic exam recommendations: ${examRecs.data.recommendedExams.length} exams, ${examRecs.data.totalMatchingQuestions} matching Qs`
+        );
+
+        const noteRecs = await request("GET", `/short-notes/recommendations?topicId=${topicId}`, { token });
+        assertOk("GET /short-notes/recommendations?topicId=...", noteRecs, [200, 404]);
+        if (noteRecs.status === 200 && !Array.isArray(noteRecs.data?.recommendations)) {
+            throw new Error("short-notes/recommendations missing recommendations array");
+        }
+    } else {
+        console.log("SKIP  No tagged topicId found for topic recommendation smoke test");
+    }
+
+    // 10. Screenshot payment verification upload
+    let pendingPurchase = null;
+    const explicitPurchaseId = process.env.PURCHASE_ID || null;
+    const purchasesRes = await request("GET", "/national-exams/purchases", { token });
+    assertOk("GET /national-exams/purchases", purchasesRes, [200]);
+    const allExamPurchases = purchasesRes.data?.purchases || [];
+    if (explicitPurchaseId) {
+        pendingPurchase = allExamPurchases.find((p) => p.id === explicitPurchaseId && p.status === "PENDING") || null;
+    } else {
+        pendingPurchase = allExamPurchases.find((p) => p.status === "PENDING" && Number(p.amount) > 0) || null;
+    }
+
+    if (pendingPurchase) {
+        // Minimal valid 1x1 PNG buffer
+        const pngBuffer = Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "base64"
+        );
+        const formData = new FormData();
+        formData.append("screenshot", new Blob([pngBuffer], { type: "image/png" }), "smoke-receipt.png");
+        formData.append("paymentReference", "SMOKE-TEST-REF-001");
+        formData.append("paymentNotes", "Automated smoke test receipt");
+
+        const uploadRes = await fetch(
+            `${BASE_URL}/national-exams/purchases/${pendingPurchase.id}/screenshot`,
+            {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` },
+                body: formData,
+            }
+        );
+        const uploadData = await uploadRes.json().catch(() => ({}));
+        assertOk(
+            "POST /national-exams/purchases/:id/screenshot",
+            { status: uploadRes.status, data: uploadData },
+            [200]
+        );
+        if (
+            uploadData?.purchase?.paymentMethod !== "SCREENSHOT" ||
+            !String(uploadData?.purchase?.paymentScreenshotUrl || "").startsWith("/uploads/")
+        ) {
+            throw new Error(`Unexpected screenshot upload response: ${JSON.stringify(uploadData)}`);
+        }
+        console.log(`PASS  Screenshot saved at ${uploadData.purchase.paymentScreenshotUrl}`);
+    } else {
+        console.log(
+            "SKIP  No PENDING purchase found for screenshot upload test (set PURCHASE_ID=<uuid> or create a pending purchase first)"
+        );
+    }
+
+    // 11. Chapa payment status (+ live initialize/verify if configured and pending purchase exists)
+    const chapaStatus = await request("GET", "/payments/chapa/status");
+    assertOk("GET /payments/chapa/status", chapaStatus, [200]);
+    console.log(
+        `INFO  Chapa status: configured=${chapaStatus.data?.configured}, mode=${chapaStatus.data?.mode}, webhookSecretConfigured=${chapaStatus.data?.webhookSecretConfigured}`
+    );
+
+    if (chapaStatus.data?.configured && pendingPurchase) {
+        const chapaInit = await request("POST", "/payments/chapa/initialize", {
+            token,
+            body: {
+                purchaseId: pendingPurchase.id,
+                phoneNumber: "0911223344",
+            },
+        });
+        assertOk("POST /payments/chapa/initialize", chapaInit, [200]);
+        if (!chapaInit.data?.txRef || !String(chapaInit.data?.checkoutUrl || "").startsWith("https://")) {
+            throw new Error(`Unexpected Chapa init response: ${JSON.stringify(chapaInit.data)}`);
+        }
+        console.log(`PASS  Chapa checkout URL generated (txRef=${chapaInit.data.txRef})`);
+
+        const chapaVerify = await request("GET", `/payments/chapa/verify/${chapaInit.data.txRef}`, { token });
+        assertOk("GET /payments/chapa/verify/:txRef (unpaid check)", chapaVerify, [400, 200]);
+        console.log(`PASS  Chapa verify endpoint reached Chapa API (verified=${chapaVerify.data?.verified})`);
+    } else if (!chapaStatus.data?.configured) {
+        console.log("SKIP  Chapa not configured yet (set CHAPA_SECRET_KEY in .env to test initialize/verify)");
+    } else {
+        console.log("SKIP  No PENDING purchase found for Chapa initialize/verify test");
+    }
+
     console.log("\nALL SMOKE TESTS PASSED");
 };
 
