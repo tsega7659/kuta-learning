@@ -323,6 +323,10 @@ export const upsertPricingRule = async (req, res) => {
             subjectExamsPrice,
             yearExamsPrice,
             allSubjectsExamPrice,
+            previewPerExamPrice,
+            previewSubjectExamsPrice,
+            previewYearExamsPrice,
+            previewAllSubjectsExamPrice,
             shortNotesPrice,
             allShortNotesPrice,
             isActive = true,
@@ -394,6 +398,26 @@ export const upsertPricingRule = async (req, res) => {
             "allSubjectsExamPrice",
             zeroOutExamPrices
         );
+        const pExamPrice = parsePrice(
+            previewPerExamPrice,
+            "previewPerExamPrice",
+            zeroOutExamPrices
+        );
+        const pSubjectBundlePrice = parsePrice(
+            previewSubjectExamsPrice,
+            "previewSubjectExamsPrice",
+            zeroOutExamPrices
+        );
+        const pYearBundlePrice = parsePrice(
+            previewYearExamsPrice,
+            "previewYearExamsPrice",
+            zeroOutExamPrices
+        );
+        const pAllSubjectsBundlePrice = parsePrice(
+            previewAllSubjectsExamPrice,
+            "previewAllSubjectsExamPrice",
+            zeroOutExamPrices
+        );
         const notesPrice = parsePrice(
             shortNotesPrice,
             "shortNotesPrice",
@@ -409,6 +433,10 @@ export const upsertPricingRule = async (req, res) => {
             subjectBundlePrice,
             yearBundlePrice,
             allSubjectsBundlePrice,
+            pExamPrice,
+            pSubjectBundlePrice,
+            pYearBundlePrice,
+            pAllSubjectsBundlePrice,
             notesPrice,
             allNotesBundlePrice,
         ]) {
@@ -426,6 +454,10 @@ export const upsertPricingRule = async (req, res) => {
             subjectExamsPrice: subjectBundlePrice.value,
             yearExamsPrice: yearBundlePrice.value,
             allSubjectsExamPrice: allSubjectsBundlePrice.value,
+            previewPerExamPrice: pExamPrice.value,
+            previewSubjectExamsPrice: pSubjectBundlePrice.value,
+            previewYearExamsPrice: pYearBundlePrice.value,
+            previewAllSubjectsExamPrice: pAllSubjectsBundlePrice.value,
             shortNotesPrice: notesPrice.value,
             allShortNotesPrice: allNotesBundlePrice.value,
             isActive: Boolean(isActive),

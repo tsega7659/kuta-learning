@@ -573,12 +573,16 @@ model ExamPricingRule {
   exam            NationalExam?  @relation(fields: [examId], references: [id], onDelete: Cascade)
   accessType           ExamAccessType @default(FREE)
   shortNotesAccess     ExamAccessType @default(FREE)
-  perExamPrice         Float?
-  subjectExamsPrice    Float?
-  yearExamsPrice       Float?
-  allSubjectsExamPrice Float?
-  shortNotesPrice      Float?
-  allShortNotesPrice   Float?
+  perExamPrice                Float?
+  subjectExamsPrice           Float?
+  yearExamsPrice              Float?
+  allSubjectsExamPrice        Float?
+  previewPerExamPrice         Float?
+  previewSubjectExamsPrice    Float?
+  previewYearExamsPrice       Float?
+  previewAllSubjectsExamPrice Float?
+  shortNotesPrice             Float?
+  allShortNotesPrice          Float?
   isActive             Boolean        @default(true)
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt

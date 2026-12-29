@@ -309,21 +309,32 @@ export const getExamAccessState = async (studentId, exam, db = prisma) => {
         );
     }
 
+    const isPreview = accessType === "PREVIEW";
     return {
         accessType,
         fullAccess,
         questionLimit:
-            !fullAccess && accessType === "PREVIEW" ? PREVIEW_QUESTION_LIMIT : null,
+            !fullAccess && isPreview ? PREVIEW_QUESTION_LIMIT : null,
         includesShortNotes: Boolean(hasShortNotes),
         perExamPrice:
             examRule?.perExamPrice ??
             subjectRule?.perExamPrice ??
+            (isPreview ? gradeRule?.previewPerExamPrice : null) ??
             gradeRule?.perExamPrice ??
             null,
         subjectExamsPrice:
-            subjectRule?.subjectExamsPrice ?? gradeRule?.subjectExamsPrice ?? null,
-        yearExamsPrice: gradeRule?.yearExamsPrice ?? null,
-        allSubjectsExamPrice: gradeRule?.allSubjectsExamPrice ?? null,
+            subjectRule?.subjectExamsPrice ??
+            (isPreview ? gradeRule?.previewSubjectExamsPrice : null) ??
+            gradeRule?.subjectExamsPrice ??
+            null,
+        yearExamsPrice:
+            (isPreview ? gradeRule?.previewYearExamsPrice : null) ??
+            gradeRule?.yearExamsPrice ??
+            null,
+        allSubjectsExamPrice:
+            (isPreview ? gradeRule?.previewAllSubjectsExamPrice : null) ??
+            gradeRule?.allSubjectsExamPrice ??
+            null,
         shortNotesPrice:
             subjectRule?.shortNotesPrice ?? gradeRule?.shortNotesPrice ?? null,
         allShortNotesPrice: gradeRule?.allShortNotesPrice ?? null,

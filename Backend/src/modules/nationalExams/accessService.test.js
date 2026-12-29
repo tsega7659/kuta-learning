@@ -205,6 +205,32 @@ test("PAID exam without custom price inherits GRADE default price", async () => 
     assert.equal(state.subjectExamsPrice, 300);
 });
 
+test("PREVIEW exam uses preview default price when set and falls back to PAID default", async () => {
+    const withPreviewPrice = await getExamAccessState("student-1", exam, mockDb({
+        rules: [
+            {
+                scopeLevel: "GRADE",
+                gradeLevel: 8,
+                accessType: "FREE",
+                perExamPrice: 45,
+                previewPerExamPrice: 30,
+                subjectExamsPrice: 250,
+                previewSubjectExamsPrice: null,
+            },
+            {
+                scopeLevel: "EXAM",
+                examId: exam.id,
+                accessType: "PREVIEW",
+                perExamPrice: null,
+            },
+        ],
+    }));
+
+    assert.equal(withPreviewPrice.accessType, "PREVIEW");
+    assert.equal(withPreviewPrice.perExamPrice, 30);
+    assert.equal(withPreviewPrice.subjectExamsPrice, 250);
+});
+
 test("YEAR bundle query unlocks any subject exam matching year and grade", async () => {
     const capturedCalls = [];
     const state = await getExamAccessState("student-1", exam, mockDb({

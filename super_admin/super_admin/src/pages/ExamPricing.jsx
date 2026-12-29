@@ -33,6 +33,10 @@ const DEFAULT_FORM = {
   subjectExamsPrice: "",
   yearExamsPrice: "",
   allSubjectsExamPrice: "",
+  previewPerExamPrice: "",
+  previewSubjectExamsPrice: "",
+  previewYearExamsPrice: "",
+  previewAllSubjectsExamPrice: "",
   shortNotesPrice: "",
   allShortNotesPrice: "",
 };
@@ -298,6 +302,14 @@ export default function ExamPricing() {
       yearExamsPrice: existing?.yearExamsPrice != null ? String(existing.yearExamsPrice) : "",
       allSubjectsExamPrice:
         existing?.allSubjectsExamPrice != null ? String(existing.allSubjectsExamPrice) : "",
+      previewPerExamPrice:
+        existing?.previewPerExamPrice != null ? String(existing.previewPerExamPrice) : "",
+      previewSubjectExamsPrice:
+        existing?.previewSubjectExamsPrice != null ? String(existing.previewSubjectExamsPrice) : "",
+      previewYearExamsPrice:
+        existing?.previewYearExamsPrice != null ? String(existing.previewYearExamsPrice) : "",
+      previewAllSubjectsExamPrice:
+        existing?.previewAllSubjectsExamPrice != null ? String(existing.previewAllSubjectsExamPrice) : "",
       shortNotesPrice: existing?.shortNotesPrice != null ? String(existing.shortNotesPrice) : "",
       allShortNotesPrice:
         existing?.allShortNotesPrice != null ? String(existing.allShortNotesPrice) : "",
@@ -336,6 +348,13 @@ export default function ExamPricing() {
         subjectExamsPrice: form.subjectExamsPrice !== "" ? form.subjectExamsPrice : null,
         yearExamsPrice: form.yearExamsPrice !== "" ? form.yearExamsPrice : null,
         allSubjectsExamPrice: form.allSubjectsExamPrice !== "" ? form.allSubjectsExamPrice : null,
+        previewPerExamPrice: form.previewPerExamPrice !== "" ? form.previewPerExamPrice : null,
+        previewSubjectExamsPrice:
+          form.previewSubjectExamsPrice !== "" ? form.previewSubjectExamsPrice : null,
+        previewYearExamsPrice:
+          form.previewYearExamsPrice !== "" ? form.previewYearExamsPrice : null,
+        previewAllSubjectsExamPrice:
+          form.previewAllSubjectsExamPrice !== "" ? form.previewAllSubjectsExamPrice : null,
         shortNotesPrice: form.shortNotesPrice !== "" ? form.shortNotesPrice : null,
         allShortNotesPrice: form.allShortNotesPrice !== "" ? form.allShortNotesPrice : null,
         isActive: true,
@@ -637,14 +656,21 @@ export default function ExamPricing() {
                       const gradeRule = ruleLookup.byGrade.get(exam.gradeLevel) || null;
                       const accessStatus =
                         statusRule?.accessType || (exam.isPremium ? "PAID" : "FREE");
+                      const isPreviewExam = accessStatus === "PREVIEW";
+                      const defaultPerExam = isPreviewExam
+                        ? gradeRule?.previewPerExamPrice ?? gradeRule?.perExamPrice ?? null
+                        : gradeRule?.perExamPrice ?? null;
+                      const defaultSubjectPrice = isPreviewExam
+                        ? gradeRule?.previewSubjectExamsPrice ?? gradeRule?.subjectExamsPrice ?? null
+                        : gradeRule?.subjectExamsPrice ?? null;
                       const effectivePerExamPrice =
-                        statusRule?.perExamPrice ?? gradeRule?.perExamPrice ?? null;
+                        statusRule?.perExamPrice ?? defaultPerExam;
                       const effectiveSubjectPrice =
-                        statusRule?.subjectExamsPrice ?? gradeRule?.subjectExamsPrice ?? null;
+                        statusRule?.subjectExamsPrice ?? defaultSubjectPrice;
                       const isPerExamDefault =
-                        statusRule?.perExamPrice == null && gradeRule?.perExamPrice != null;
+                        statusRule?.perExamPrice == null && defaultPerExam != null;
                       const isSubjectDefault =
-                        statusRule?.subjectExamsPrice == null && gradeRule?.subjectExamsPrice != null;
+                        statusRule?.subjectExamsPrice == null && defaultSubjectPrice != null;
                       return (
                         <tr key={exam.id} className="hover:bg-slate-50">
                           <td className="px-4 py-2.5 font-medium text-slate-900">
@@ -1207,6 +1233,93 @@ export default function ExamPricing() {
                                 setForm({ ...form, allSubjectsExamPrice: e.target.value })
                               }
                               placeholder="e.g. 600"
+                              className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+
+                          <div className="col-span-2 pt-2 border-t border-slate-200">
+                            <div className="text-[11px] font-bold text-indigo-700">
+                              Default Prices for PREVIEW Exams (Optional)
+                            </div>
+                            <p className="text-[10px] text-slate-500">
+                              First 5 questions are free. Leave blank to use the same price as PAID exams above.
+                            </p>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                              Preview Single Exam (ETB)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={form.previewPerExamPrice}
+                              onChange={(e) =>
+                                setForm({ ...form, previewPerExamPrice: e.target.value })
+                              }
+                              placeholder={
+                                form.perExamPrice ? `Same as PAID (${form.perExamPrice})` : "Optional"
+                              }
+                              className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                              Preview Subject Bundle (ETB)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={form.previewSubjectExamsPrice}
+                              onChange={(e) =>
+                                setForm({ ...form, previewSubjectExamsPrice: e.target.value })
+                              }
+                              placeholder={
+                                form.subjectExamsPrice
+                                  ? `Same as PAID (${form.subjectExamsPrice})`
+                                  : "Optional"
+                              }
+                              className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                              Preview One Year Bundle (ETB)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={form.previewYearExamsPrice}
+                              onChange={(e) =>
+                                setForm({ ...form, previewYearExamsPrice: e.target.value })
+                              }
+                              placeholder={
+                                form.yearExamsPrice
+                                  ? `Same as PAID (${form.yearExamsPrice})`
+                                  : "Optional"
+                              }
+                              className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                              Preview All Subjects (ETB)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={form.previewAllSubjectsExamPrice}
+                              onChange={(e) =>
+                                setForm({ ...form, previewAllSubjectsExamPrice: e.target.value })
+                              }
+                              placeholder={
+                                form.allSubjectsExamPrice
+                                  ? `Same as PAID (${form.allSubjectsExamPrice})`
+                                  : "Optional"
+                              }
                               className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
                             />
                           </div>
