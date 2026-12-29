@@ -375,31 +375,34 @@ export const upsertPricingRule = async (req, res) => {
             return { value: n };
         };
 
-        const examPrice = parsePrice(perExamPrice, "perExamPrice", accessType === "FREE");
+        // GRADE rules are default price templates — always store prices even if accessType is FREE
+        const zeroOutExamPrices = scopeLevel !== "GRADE" && accessType === "FREE";
+        const zeroOutNotesPrices = scopeLevel !== "GRADE" && resolvedShortNotesAccess === "FREE";
+        const examPrice = parsePrice(perExamPrice, "perExamPrice", zeroOutExamPrices);
         const subjectBundlePrice = parsePrice(
             subjectExamsPrice,
             "subjectExamsPrice",
-            accessType === "FREE"
+            zeroOutExamPrices
         );
         const yearBundlePrice = parsePrice(
             yearExamsPrice,
             "yearExamsPrice",
-            accessType === "FREE"
+            zeroOutExamPrices
         );
         const allSubjectsBundlePrice = parsePrice(
             allSubjectsExamPrice,
             "allSubjectsExamPrice",
-            accessType === "FREE"
+            zeroOutExamPrices
         );
         const notesPrice = parsePrice(
             shortNotesPrice,
             "shortNotesPrice",
-            resolvedShortNotesAccess === "FREE"
+            zeroOutNotesPrices
         );
         const allNotesBundlePrice = parsePrice(
             allShortNotesPrice,
             "allShortNotesPrice",
-            resolvedShortNotesAccess === "FREE"
+            zeroOutNotesPrices
         );
         for (const parsed of [
             examPrice,
@@ -450,7 +453,8 @@ export const upsertPricingRule = async (req, res) => {
                       data: payload,
                   });
 
-            // Keep NationalExam.isPremium in sync WITHOUT clobbering more-specific overrides
+            // GRADE rules are default price templates only — NEVER flip existing exams or short notes to PAID.
+            // Only explicit EXAM / SUBJECT rules change isPremium.
             if (scopeLevel === "EXAM" && examId) {
                 await tx.nationalExam.update({
                     where: { id: examId },
@@ -486,57 +490,6 @@ export const upsertPricingRule = async (req, res) => {
                         chapter: {
                             subjectId,
                             ...(syncGrades ? { gradeLevel: { in: syncGrades } } : {}),
-                        },
-                    },
-                    data: { isPremium: isShortNotesPaid },
-                });
-            } else if (scopeLevel === "GRADE" && parsedGrade) {
-                const syncGrades = parsedGrade === 12 ? [9, 10, 11, 12] : [parsedGrade];
-                const [examOverrides, subjectOverrides] = await Promise.all([
-                    tx.examPricingRule.findMany({
-                        where: { scopeLevel: "EXAM", isActive: true, examId: { not: null } },
-                        select: { examId: true },
-                    }),
-                    tx.examPricingRule.findMany({
-                        where: {
-                            scopeLevel: "SUBJECT",
-                            isActive: true,
-                            subjectId: { not: null },
-                            OR: [{ gradeLevel: parsedGrade }, { gradeLevel: null }],
-                        },
-                        select: { subjectId: true },
-                    }),
-                ]);
-                const overriddenExamIds = examOverrides.map((r) => r.examId).filter(Boolean);
-                const overriddenSubjectIds = subjectOverrides.map((r) => r.subjectId).filter(Boolean);
-                await tx.nationalExam.updateMany({
-                    where: {
-                        gradeLevel: parsedGrade,
-                        ...(overriddenExamIds.length > 0
-                            ? { id: { notIn: overriddenExamIds } }
-                            : {}),
-                        ...(overriddenSubjectIds.length > 0
-                            ? { subjectId: { notIn: overriddenSubjectIds } }
-                            : {}),
-                    },
-                    data: { isPremium: isPaid },
-                });
-                await tx.noteChapter.updateMany({
-                    where: {
-                        gradeLevel: { in: syncGrades },
-                        ...(overriddenSubjectIds.length > 0
-                            ? { subjectId: { notIn: overriddenSubjectIds } }
-                            : {}),
-                    },
-                    data: { isPremium: isShortNotesPaid },
-                });
-                await tx.shortNote.updateMany({
-                    where: {
-                        chapter: {
-                            gradeLevel: { in: syncGrades },
-                            ...(overriddenSubjectIds.length > 0
-                                ? { subjectId: { notIn: overriddenSubjectIds } }
-                                : {}),
                         },
                     },
                     data: { isPremium: isShortNotesPaid },

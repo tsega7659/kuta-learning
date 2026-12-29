@@ -79,7 +79,10 @@ export const selectShortNotesPricingRule = (subjectId, gradeLevel, rules) => {
 };
 
 export const isShortNotesPaidFromRules = (subjectId, gradeLevel, rules) => {
-    const rule = selectShortNotesPricingRule(subjectId, gradeLevel, rules);
+    // Only an explicit SUBJECT rule can mark short notes PAID.
+    // GRADE rules only provide default prices; short notes are FREE by default.
+    const subjectOnlyRules = rules.filter((r) => r.scopeLevel === "SUBJECT");
+    const rule = selectShortNotesPricingRule(subjectId, gradeLevel, subjectOnlyRules);
     if (!rule) return false;
     if (rule.shortNotesAccess) {
         return rule.shortNotesAccess === "PAID" || rule.shortNotesAccess === "PREVIEW";
@@ -185,8 +188,36 @@ export const studentHasShortNotesAccess = async (
 };
 
 export const getExamAccessState = async (studentId, exam, db = prisma) => {
-    const rule = await getExamPricingRule(exam, db);
-    const accessType = rule?.accessType || (exam.isPremium ? "PAID" : "FREE");
+    const rules = await db.examPricingRule.findMany({
+        where: {
+            isActive: true,
+            OR: [
+                { scopeLevel: "EXAM", examId: exam.id },
+                {
+                    scopeLevel: "SUBJECT",
+                    subjectId: exam.subjectId,
+                    OR: [{ gradeLevel: exam.gradeLevel }, { gradeLevel: null }],
+                },
+                { scopeLevel: "GRADE", gradeLevel: exam.gradeLevel },
+            ],
+        },
+        orderBy: { updatedAt: "desc" },
+    });
+
+    // Access status comes ONLY from explicit EXAM or SUBJECT rules (or legacy exam.isPremium).
+    // GRADE rules only provide DEFAULT PRICES and never force exams to become PAID.
+    const statusRules = rules.filter(
+        (r) => r.scopeLevel === "EXAM" || r.scopeLevel === "SUBJECT"
+    );
+    const statusRule = selectExamPricingRule(exam, statusRules);
+    const examRule = rules.find((r) => r.scopeLevel === "EXAM" && r.examId === exam.id) || null;
+    const subjectRule = selectSubjectPricingRule(
+        exam.subjectId,
+        exam.gradeLevel,
+        rules.filter((r) => r.scopeLevel === "SUBJECT")
+    );
+    const gradeRule = selectGradePricingRule(exam.gradeLevel, rules);
+    const accessType = statusRule?.accessType || (exam.isPremium ? "PAID" : "FREE");
     const now = new Date();
 
     const [purchase, schoolAccess] = studentId
@@ -284,11 +315,17 @@ export const getExamAccessState = async (studentId, exam, db = prisma) => {
         questionLimit:
             !fullAccess && accessType === "PREVIEW" ? PREVIEW_QUESTION_LIMIT : null,
         includesShortNotes: Boolean(hasShortNotes),
-        perExamPrice: rule?.perExamPrice ?? null,
-        subjectExamsPrice: rule?.subjectExamsPrice ?? null,
-        yearExamsPrice: rule?.yearExamsPrice ?? null,
-        allSubjectsExamPrice: rule?.allSubjectsExamPrice ?? null,
-        shortNotesPrice: rule?.shortNotesPrice ?? null,
-        allShortNotesPrice: rule?.allShortNotesPrice ?? null,
+        perExamPrice:
+            examRule?.perExamPrice ??
+            subjectRule?.perExamPrice ??
+            gradeRule?.perExamPrice ??
+            null,
+        subjectExamsPrice:
+            subjectRule?.subjectExamsPrice ?? gradeRule?.subjectExamsPrice ?? null,
+        yearExamsPrice: gradeRule?.yearExamsPrice ?? null,
+        allSubjectsExamPrice: gradeRule?.allSubjectsExamPrice ?? null,
+        shortNotesPrice:
+            subjectRule?.shortNotesPrice ?? gradeRule?.shortNotesPrice ?? null,
+        allShortNotesPrice: gradeRule?.allShortNotesPrice ?? null,
     };
 };

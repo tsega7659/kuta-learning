@@ -98,7 +98,7 @@ test("subject or all-subjects bundle queries unlock exams and exclude short-note
 
 test("short-notes-only purchase does not grant exam access when includesExams is false", async () => {
     const state = await getExamAccessState("student-1", exam, mockDb({
-        rules: [{ scopeLevel: "GRADE", gradeLevel: 8, accessType: "PAID", perExamPrice: 50 }],
+        rules: [{ scopeLevel: "EXAM", examId: exam.id, accessType: "PAID", perExamPrice: 50 }],
         purchase: { includesExams: false, includesShortNotes: true },
     }));
 
@@ -128,7 +128,7 @@ test("studentHasShortNotesAccess matches subject bundles, all-subjects bundles, 
     assert.deepEqual(gradeBranch.OR[0].gradeLevel.in, [10, 12]);
 });
 
-test("isShortNotesPaidFromRules enforces Super Admin subject over grade rules", () => {
+test("isShortNotesPaidFromRules keeps notes FREE by default and respects explicit SUBJECT rules", () => {
     const rules = [
         {
             scopeLevel: "GRADE",
@@ -137,6 +137,15 @@ test("isShortNotesPaidFromRules enforces Super Admin subject over grade rules", 
             shortNotesAccess: "PAID",
             shortNotesPrice: 120,
             updatedAt: new Date("2026-01-01"),
+        },
+        {
+            scopeLevel: "SUBJECT",
+            subjectId: "subject-paid",
+            gradeLevel: 12,
+            accessType: "FREE",
+            shortNotesAccess: "PAID",
+            shortNotesPrice: 50,
+            updatedAt: new Date("2026-01-02"),
         },
         {
             scopeLevel: "SUBJECT",
@@ -149,8 +158,51 @@ test("isShortNotesPaidFromRules enforces Super Admin subject over grade rules", 
         },
     ];
 
-    assert.equal(isShortNotesPaidFromRules("subject-math", 10, rules), true);
+    assert.equal(isShortNotesPaidFromRules("subject-math", 10, rules), false);
+    assert.equal(isShortNotesPaidFromRules("subject-paid", 12, rules), true);
     assert.equal(isShortNotesPaidFromRules("subject-free", 12, rules), false);
+});
+
+test("GRADE rule provides default price without forcing exams to PAID", async () => {
+    const state = await getExamAccessState("student-1", exam, mockDb({
+        rules: [{
+            scopeLevel: "GRADE",
+            gradeLevel: 8,
+            accessType: "PAID",
+            perExamPrice: 45,
+            subjectExamsPrice: 300,
+        }],
+    }));
+
+    assert.equal(state.accessType, "FREE");
+    assert.equal(state.fullAccess, true);
+    assert.equal(state.perExamPrice, 45);
+    assert.equal(state.subjectExamsPrice, 300);
+});
+
+test("PAID exam without custom price inherits GRADE default price", async () => {
+    const state = await getExamAccessState("student-1", exam, mockDb({
+        rules: [
+            {
+                scopeLevel: "GRADE",
+                gradeLevel: 8,
+                accessType: "FREE",
+                perExamPrice: 45,
+                subjectExamsPrice: 300,
+            },
+            {
+                scopeLevel: "EXAM",
+                examId: exam.id,
+                accessType: "PAID",
+                perExamPrice: null,
+            },
+        ],
+    }));
+
+    assert.equal(state.accessType, "PAID");
+    assert.equal(state.fullAccess, false);
+    assert.equal(state.perExamPrice, 45);
+    assert.equal(state.subjectExamsPrice, 300);
 });
 
 test("YEAR bundle query unlocks any subject exam matching year and grade", async () => {

@@ -165,17 +165,16 @@ export default function ExamPricing() {
     return { byExam, bySubject, byGrade };
   }, [rules]);
 
-  const getEffectiveExamRule = (exam) =>
+  // Status comes ONLY from explicit EXAM or SUBJECT rules; GRADE rules provide default prices only
+  const getEffectiveExamStatusRule = (exam) =>
     ruleLookup.byExam.get(exam.id) ||
     ruleLookup.bySubject.get(`${exam.subjectId}:${exam.gradeLevel}`) ||
     ruleLookup.bySubject.get(`${exam.subjectId}:ALL`) ||
-    ruleLookup.byGrade.get(exam.gradeLevel) ||
     null;
 
-  const getEffectiveNotesRule = (subjectId, gradeLevel) =>
+  const getEffectiveNotesStatusRule = (subjectId, gradeLevel) =>
     ruleLookup.bySubject.get(`${subjectId}:${gradeLevel}`) ||
     ruleLookup.bySubject.get(`${subjectId}:ALL`) ||
-    ruleLookup.byGrade.get(gradeLevel) ||
     null;
 
   // Filtered Exams
@@ -184,8 +183,8 @@ export default function ExamPricing() {
       if (gradeFilter !== "ALL" && e.gradeLevel !== Number(gradeFilter)) return false;
       if (subjectFilter !== "ALL" && e.subjectId !== subjectFilter) return false;
       if (yearFilter !== "ALL" && e.year !== Number(yearFilter)) return false;
-      const rule = getEffectiveExamRule(e);
-      const status = rule?.accessType || e.accessType || (e.isPremium ? "PAID" : "FREE");
+      const statusRule = getEffectiveExamStatusRule(e);
+      const status = statusRule?.accessType || (e.isPremium ? "PAID" : "FREE");
       if (accessFilter !== "ALL" && status !== accessFilter) return false;
       return true;
     });
@@ -205,19 +204,22 @@ export default function ExamPricing() {
           : true;
         if (!applies) continue;
 
-        const rule = getEffectiveNotesRule(sub.id, grade);
+        const statusRule = getEffectiveNotesStatusRule(sub.id, grade);
+        const gradeRule = ruleLookup.byGrade.get(grade) || null;
         const notesStatus =
-          rule?.shortNotesAccess ||
-          (rule?.shortNotesPrice != null && rule.shortNotesPrice > 0 ? "PAID" : "FREE");
+          statusRule?.shortNotesAccess ||
+          (statusRule?.shortNotesPrice != null && statusRule.shortNotesPrice > 0 ? "PAID" : "FREE");
 
         rows.push({
           key: `${grade}:${sub.id}`,
           gradeLevel: grade,
           subject: sub,
-          rule,
+          rule: statusRule,
+          gradeRule,
           notesStatus,
-          shortNotesPrice: rule?.shortNotesPrice ?? null,
-          allShortNotesPrice: ruleLookup.byGrade.get(grade)?.allShortNotesPrice ?? null,
+          customPrice: statusRule?.shortNotesPrice ?? null,
+          effectivePrice: statusRule?.shortNotesPrice ?? gradeRule?.shortNotesPrice ?? null,
+          allShortNotesPrice: gradeRule?.allShortNotesPrice ?? null,
         });
       }
     }
@@ -286,7 +288,7 @@ export default function ExamPricing() {
       subjectId: subjectId || "",
       examId: examId || "",
       // Preserve existing opposite-product settings so editing Exams never overwrites Short Notes & vice versa
-      accessType: existing?.accessType || (mode === "EXAMS" ? "PAID" : "FREE"),
+      accessType: existing?.accessType || (scopeLevel === "GRADE" ? "FREE" : mode === "EXAMS" ? "PAID" : "FREE"),
       shortNotesAccess:
         existing?.shortNotesAccess ||
         (existing?.shortNotesPrice != null && existing.shortNotesPrice > 0 ? "PAID" : "FREE"),
@@ -439,10 +441,29 @@ export default function ExamPricing() {
       {/* ──────────────────── TAB 1: EXAMS PRICING ──────────────────── */}
       {activeView === "exams" && (
         <div className="space-y-4">
-          <div className="bg-sky-50 border border-sky-200 text-sky-900 text-xs p-3 rounded-md">
-            <strong>Rule priority:</strong> <span className="font-semibold">Single Exam</span> overrides{" "}
-            <span className="font-semibold">Subject Rule</span> overrides{" "}
-            <span className="font-semibold">Grade Rule</span>. Updating a Grade Rule never overwrites exams or subjects that have their own custom override.
+          <div className="bg-sky-50 border border-sky-200 text-sky-900 text-xs p-3 rounded-md space-y-2">
+            <div>
+              <strong>All exams are FREE by default.</strong> Grade cards below set your{" "}
+              <strong>default price template</strong> only — they do <strong>not</strong> lock any exam. Mark each exam (or subject) as <strong>PAID</strong> or <strong>PREVIEW</strong> to activate it; leave its price blank to inherit the Grade default.
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1 text-[11px]">
+              <div className="bg-white/80 border border-sky-200 rounded px-2.5 py-1.5">
+                <div className="font-bold text-[#0B3A63]">Single Exam</div>
+                <div className="text-slate-600">1 exam paper only (e.g. just 2017 Math).</div>
+              </div>
+              <div className="bg-white/80 border border-sky-200 rounded px-2.5 py-1.5">
+                <div className="font-bold text-[#0B3A63]">Subject Bundle (Full Subject)</div>
+                <div className="text-slate-600">All years of 1 subject (e.g. every Math exam).</div>
+              </div>
+              <div className="bg-white/80 border border-sky-200 rounded px-2.5 py-1.5">
+                <div className="font-bold text-[#0B3A63]">One Year Bundle</div>
+                <div className="text-slate-600">All subjects for 1 year (e.g. all 2017 exams).</div>
+              </div>
+              <div className="bg-white/80 border border-sky-200 rounded px-2.5 py-1.5">
+                <div className="font-bold text-[#0B3A63]">All Subjects Bundle</div>
+                <div className="text-slate-600">Every subject &amp; every year in this grade.</div>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -455,19 +476,29 @@ export default function ExamPricing() {
                 >
                   <div>
                     <div className="text-xs font-bold text-[#0B3A63]">
-                      Grade {g} Exams: {gRule?.accessType || "FREE"}
+                      Grade {g} Default Exam Prices
                     </div>
                     <div className="mt-1 text-[11px] text-slate-600">
-                      1 Year:{" "}
+                      Exam:{" "}
                       <span className="font-semibold text-slate-900">
-                        {gRule?.yearExamsPrice != null ? `${gRule.yearExamsPrice} ETB` : "Sum"}
+                        {gRule?.perExamPrice != null ? `${gRule.perExamPrice} ETB` : "—"}
                       </span>
                       {" · "}
-                      All Subjects:{" "}
+                      Subject:{" "}
+                      <span className="font-semibold text-slate-900">
+                        {gRule?.subjectExamsPrice != null ? `${gRule.subjectExamsPrice} ETB` : "—"}
+                      </span>
+                      {" · "}
+                      1 Year:{" "}
+                      <span className="font-semibold text-slate-900">
+                        {gRule?.yearExamsPrice != null ? `${gRule.yearExamsPrice} ETB` : "—"}
+                      </span>
+                      {" · "}
+                      All:{" "}
                       <span className="font-semibold text-slate-900">
                         {gRule?.allSubjectsExamPrice != null
                           ? `${gRule.allSubjectsExamPrice} ETB`
-                          : "Sum"}
+                          : "—"}
                       </span>
                     </div>
                   </div>
@@ -478,7 +509,7 @@ export default function ExamPricing() {
                         mode: "EXAMS",
                         scopeLevel: "GRADE",
                         gradeLevel: g,
-                        title: `Configure Grade ${g} National Exams`,
+                        title: `Grade ${g} Default Exam Prices`,
                       })
                     }
                     className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#0F4C81] hover:bg-[#edf4fa] rounded border border-[#0F4C81]/25 cursor-pointer"
@@ -602,9 +633,18 @@ export default function ExamPricing() {
                     </tr>
                   ) : (
                     pagedExams.map((exam) => {
-                      const rule = getEffectiveExamRule(exam);
+                      const statusRule = getEffectiveExamStatusRule(exam);
+                      const gradeRule = ruleLookup.byGrade.get(exam.gradeLevel) || null;
                       const accessStatus =
-                        rule?.accessType || exam.accessType || (exam.isPremium ? "PAID" : "FREE");
+                        statusRule?.accessType || (exam.isPremium ? "PAID" : "FREE");
+                      const effectivePerExamPrice =
+                        statusRule?.perExamPrice ?? gradeRule?.perExamPrice ?? null;
+                      const effectiveSubjectPrice =
+                        statusRule?.subjectExamsPrice ?? gradeRule?.subjectExamsPrice ?? null;
+                      const isPerExamDefault =
+                        statusRule?.perExamPrice == null && gradeRule?.perExamPrice != null;
+                      const isSubjectDefault =
+                        statusRule?.subjectExamsPrice == null && gradeRule?.subjectExamsPrice != null;
                       return (
                         <tr key={exam.id} className="hover:bg-slate-50">
                           <td className="px-4 py-2.5 font-medium text-slate-900">
@@ -619,20 +659,20 @@ export default function ExamPricing() {
                             <StatusBadge status={accessStatus} />
                           </td>
                           <td className="px-4 py-2.5">
-                            {ruleSourceBadge(rule, "Default (Free)")}
+                            {ruleSourceBadge(statusRule, "Default (Free)")}
                           </td>
                           <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
                             {accessStatus === "FREE"
                               ? "0"
-                              : rule?.perExamPrice != null
-                              ? `${rule.perExamPrice}`
+                              : effectivePerExamPrice != null
+                              ? `${effectivePerExamPrice}${isPerExamDefault ? " (def)" : ""}`
                               : "—"}
                           </td>
                           <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
                             {accessStatus === "FREE"
                               ? "0"
-                              : rule?.subjectExamsPrice != null
-                              ? `${rule.subjectExamsPrice}`
+                              : effectiveSubjectPrice != null
+                              ? `${effectiveSubjectPrice}${isSubjectDefault ? " (def)" : ""}`
                               : "—"}
                           </td>
                           <td className="px-4 py-2.5 text-right">
@@ -675,15 +715,13 @@ export default function ExamPricing() {
       {activeView === "notes" && (
         <div className="space-y-4">
           <div className="bg-orange-50 border border-orange-200 text-orange-900 text-xs p-3 rounded-md">
-            Short Notes pricing is completely <strong>independent</strong> from National Exams. Setting a subject&apos;s short notes to <strong>PAID</strong> will <strong>not</strong> change that subject&apos;s exam status (and vice versa).
+            <strong>All short notes are FREE by default.</strong> Grade cards set your{" "}
+            <strong>default short notes prices</strong> only — they do <strong>not</strong> lock any subject. Mark each subject below as <strong>PAID</strong> to charge for it (leave price blank to inherit the Grade default).
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {[6, 8, 12].map((g) => {
               const gRule = ruleLookup.byGrade.get(g);
-              const notesStatus =
-                gRule?.shortNotesAccess ||
-                (gRule?.shortNotesPrice != null && gRule.shortNotesPrice > 0 ? "PAID" : "FREE");
               return (
                 <div
                   key={g}
@@ -691,23 +729,17 @@ export default function ExamPricing() {
                 >
                   <div>
                     <div className="text-xs font-bold text-[#0B3A63]">
-                      Grade {g} Short Notes: {notesStatus}
+                      Grade {g} Default Notes Prices
                     </div>
                     <div className="mt-1 text-[11px] text-slate-600">
                       Per Subject:{" "}
                       <span className="font-semibold text-slate-900">
-                        {notesStatus === "FREE"
-                          ? "0 ETB"
-                          : gRule?.shortNotesPrice != null
-                          ? `${gRule.shortNotesPrice} ETB`
-                          : "Not set"}
+                        {gRule?.shortNotesPrice != null ? `${gRule.shortNotesPrice} ETB` : "—"}
                       </span>
                       {" · "}
                       All Notes Bundle:{" "}
                       <span className="font-semibold text-slate-900">
-                        {notesStatus === "FREE"
-                          ? "0 ETB"
-                          : gRule?.allShortNotesPrice != null
+                        {gRule?.allShortNotesPrice != null
                           ? `${gRule.allShortNotesPrice} ETB`
                           : "Sum"}
                       </span>
@@ -720,7 +752,7 @@ export default function ExamPricing() {
                         mode: "NOTES",
                         scopeLevel: "GRADE",
                         gradeLevel: g,
-                        title: `Configure Grade ${g} Short Notes`,
+                        title: `Grade ${g} Default Short Notes Prices`,
                       })
                     }
                     className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#d95314] hover:bg-orange-50 rounded border border-orange-200 cursor-pointer"
@@ -824,8 +856,8 @@ export default function ExamPricing() {
                         <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
                           {row.notesStatus === "FREE"
                             ? "0"
-                            : row.shortNotesPrice != null
-                            ? `${row.shortNotesPrice}`
+                            : row.effectivePrice != null
+                            ? `${row.effectivePrice}${row.customPrice == null && row.gradeRule?.shortNotesPrice != null ? " (def)" : ""}`
                             : "—"}
                         </td>
                         <td className="px-4 py-2.5 text-right">
@@ -1055,55 +1087,71 @@ export default function ExamPricing() {
             <form onSubmit={handleSaveRule} className="p-4 space-y-4">
               {form.mode === "EXAMS" ? (
                 <>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                      National Exam Access
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {["FREE", "PAID", "PREVIEW"].map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => setForm((prev) => ({ ...prev, accessType: t }))}
-                          className={`py-2 text-xs font-semibold rounded-md border cursor-pointer ${
-                            form.accessType === t
-                              ? "bg-[#0F4C81] text-white border-[#0F4C81]"
-                              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                          }`}
-                        >
-                          {t}
-                        </button>
-                      ))}
+                  {form.scopeLevel !== "GRADE" ? (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        National Exam Access
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {["FREE", "PAID", "PREVIEW"].map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setForm((prev) => ({ ...prev, accessType: t }))}
+                            className={`py-2 text-xs font-semibold rounded-md border cursor-pointer ${
+                              form.accessType === t
+                                ? "bg-[#0F4C81] text-white border-[#0F4C81]"
+                                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                            }`}
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                      {form.accessType === "PREVIEW" && (
+                        <p className="mt-2 text-[11px] text-slate-500">
+                          Students can try the first five questions before purchasing.
+                        </p>
+                      )}
                     </div>
-                    {form.accessType === "PREVIEW" && (
-                      <p className="mt-2 text-[11px] text-slate-500">
-                        Students can try the first five questions before purchasing.
-                      </p>
-                    )}
-                  </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      These are <strong>default prices only</strong>. Saving this will <strong>not</strong> make any exam PAID — mark individual exams or subjects as PAID when ready.
+                    </p>
+                  )}
 
-                  {form.accessType !== "FREE" && (
+                  {(form.scopeLevel === "GRADE" || form.accessType !== "FREE") && (
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Exam only (ETB)
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                          Single Exam (ETB)
                         </label>
+                        <p className="text-[10px] text-slate-500 mb-1">
+                          1 paper only (e.g. 2017 Math)
+                        </p>
                         <input
                           type="number"
-                          required={form.scopeLevel === "EXAM"}
                           min="0"
                           step="0.01"
                           value={form.perExamPrice}
                           onChange={(e) => setForm({ ...form, perExamPrice: e.target.value })}
-                          placeholder="Single exam price"
+                          placeholder={
+                            form.scopeLevel !== "GRADE" &&
+                            ruleLookup.byGrade.get(Number(form.gradeLevel))?.perExamPrice != null
+                              ? `Default: ${ruleLookup.byGrade.get(Number(form.gradeLevel)).perExamPrice}`
+                              : "e.g. 45"
+                          }
                           className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
                         />
                       </div>
                       {(form.scopeLevel === "SUBJECT" || form.scopeLevel === "GRADE") && (
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                            Full subject exams (ETB)
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                            Subject Bundle (ETB)
                           </label>
+                          <p className="text-[10px] text-slate-500 mb-1">
+                            All years of 1 subject
+                          </p>
                           <input
                             type="number"
                             min="0"
@@ -1112,7 +1160,12 @@ export default function ExamPricing() {
                             onChange={(e) =>
                               setForm({ ...form, subjectExamsPrice: e.target.value })
                             }
-                            placeholder="All exams in 1 subject"
+                            placeholder={
+                              form.scopeLevel !== "GRADE" &&
+                              ruleLookup.byGrade.get(Number(form.gradeLevel))?.subjectExamsPrice != null
+                                ? `Default: ${ruleLookup.byGrade.get(Number(form.gradeLevel)).subjectExamsPrice}`
+                                : "e.g. 300"
+                            }
                             className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
                           />
                         </div>
@@ -1120,9 +1173,12 @@ export default function ExamPricing() {
                       {form.scopeLevel === "GRADE" && (
                         <>
                           <div>
-                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                              One year all exams (ETB)
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                              One Year Bundle (ETB)
                             </label>
+                            <p className="text-[10px] text-slate-500 mb-1">
+                              All subjects for 1 year
+                            </p>
                             <input
                               type="number"
                               min="0"
@@ -1131,14 +1187,17 @@ export default function ExamPricing() {
                               onChange={(e) =>
                                 setForm({ ...form, yearExamsPrice: e.target.value })
                               }
-                              placeholder="All subjects for 1 year"
+                              placeholder="e.g. 500"
                               className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                              All subjects exams (ETB)
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                              All Subjects Bundle (ETB)
                             </label>
+                            <p className="text-[10px] text-slate-500 mb-1">
+                              Every subject &amp; every year
+                            </p>
                             <input
                               type="number"
                               min="0"
@@ -1147,7 +1206,7 @@ export default function ExamPricing() {
                               onChange={(e) =>
                                 setForm({ ...form, allSubjectsExamPrice: e.target.value })
                               }
-                              placeholder="Pay once for all subjects"
+                              placeholder="e.g. 600"
                               className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
                             />
                           </div>
@@ -1158,49 +1217,66 @@ export default function ExamPricing() {
                 </>
               ) : (
                 <>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                      Short Notes Access
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {["FREE", "PAID"].map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => setForm((prev) => ({ ...prev, shortNotesAccess: t }))}
-                          className={`py-2 text-xs font-semibold rounded-md border cursor-pointer ${
-                            form.shortNotesAccess === t
-                              ? "bg-[#f26522] text-white border-[#f26522]"
-                              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                          }`}
-                        >
-                          {t}
-                        </button>
-                      ))}
+                  {form.scopeLevel !== "GRADE" ? (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        Short Notes Access
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {["FREE", "PAID"].map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setForm((prev) => ({ ...prev, shortNotesAccess: t }))}
+                            className={`py-2 text-xs font-semibold rounded-md border cursor-pointer ${
+                              form.shortNotesAccess === t
+                                ? "bg-[#f26522] text-white border-[#f26522]"
+                                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                            }`}
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      These are <strong>default prices only</strong>. Saving this will <strong>not</strong> make any subject&apos;s short notes PAID — mark each subject below when ready.
+                    </p>
+                  )}
 
-                  {form.shortNotesAccess !== "FREE" && (
+                  {(form.scopeLevel === "GRADE" || form.shortNotesAccess !== "FREE") && (
                     <div className="space-y-3">
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          Short notes price / subject (ETB)
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                          Single Subject Short Notes (ETB)
                         </label>
+                        <p className="text-[10px] text-slate-500 mb-1">
+                          All chapters &amp; notes inside 1 subject (e.g. all Grade 6 Math notes)
+                        </p>
                         <input
                           type="number"
                           min="0"
                           step="0.01"
                           value={form.shortNotesPrice}
                           onChange={(e) => setForm({ ...form, shortNotesPrice: e.target.value })}
-                          placeholder="Price per subject notes"
+                          placeholder={
+                            form.scopeLevel !== "GRADE" &&
+                            ruleLookup.byGrade.get(Number(form.gradeLevel))?.shortNotesPrice != null
+                              ? `Default: ${ruleLookup.byGrade.get(Number(form.gradeLevel)).shortNotesPrice}`
+                              : "e.g. 50"
+                          }
                           className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
                         />
                       </div>
                       {form.scopeLevel === "GRADE" && (
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                            All subjects short notes bundle (ETB)
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                            All Subjects Short Notes Bundle (ETB)
                           </label>
+                          <p className="text-[10px] text-slate-500 mb-1">
+                            Pay once to unlock every subject&apos;s short notes in this grade
+                          </p>
                           <input
                             type="number"
                             min="0"
@@ -1209,7 +1285,7 @@ export default function ExamPricing() {
                             onChange={(e) =>
                               setForm({ ...form, allShortNotesPrice: e.target.value })
                             }
-                            placeholder="Pay once to unlock all subjects' short notes"
+                            placeholder="e.g. 120"
                             className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
                           />
                         </div>

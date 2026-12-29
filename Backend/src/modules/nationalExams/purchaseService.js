@@ -83,22 +83,28 @@ const computeSubjectExamBundle = async (studentId, subjectId, gradeLevel, stream
         ({ access }) => access.accessType !== "FREE" && !access.fullAccess
     );
     const subjectRule = selectSubjectPricingRule(subjectId, gradeLevel, activeRules);
+    const gradeRule = selectGradePricingRule(gradeLevel, activeRules);
+    const resolvedSubjectExamsPrice = Number.isFinite(subjectRule?.subjectExamsPrice)
+        ? subjectRule.subjectExamsPrice
+        : Number.isFinite(gradeRule?.subjectExamsPrice)
+          ? gradeRule.subjectExamsPrice
+          : null;
 
     if (unpaidPaidExams.length === 0) {
         return {
             hasUnpaidExams: false,
             unpaidExamCount: 0,
             price: 0,
-            explicitPrice: subjectRule?.subjectExamsPrice ?? null,
+            explicitPrice: resolvedSubjectExamsPrice,
         };
     }
 
-    if (Number.isFinite(subjectRule?.subjectExamsPrice)) {
+    if (Number.isFinite(resolvedSubjectExamsPrice)) {
         return {
             hasUnpaidExams: true,
             unpaidExamCount: unpaidPaidExams.length,
-            price: subjectRule.subjectExamsPrice,
-            explicitPrice: subjectRule.subjectExamsPrice,
+            price: resolvedSubjectExamsPrice,
+            explicitPrice: resolvedSubjectExamsPrice,
         };
     }
 
@@ -755,13 +761,19 @@ export const createStudentPurchaseRequest = async (
                     (await studentHasShortNotesAccess(studentId, sub.id, effectiveGrade, db));
                 if (!unlockedNotes) {
                     const rule = selectShortNotesPricingRule(sub.id, effectiveGrade, activeRules);
-                    if (!Number.isFinite(rule?.shortNotesPrice)) {
+                    const gradeRule = selectGradePricingRule(effectiveGrade, activeRules);
+                    const effectiveNotesPrice = Number.isFinite(rule?.shortNotesPrice)
+                        ? rule.shortNotesPrice
+                        : Number.isFinite(gradeRule?.shortNotesPrice)
+                          ? gradeRule.shortNotesPrice
+                          : null;
+                    if (!Number.isFinite(effectiveNotesPrice)) {
                         throw new PurchaseError(
                             409,
                             `Short notes pricing is not configured for ${sub.name} (Grade ${effectiveGrade})`
                         );
                     }
-                    totalAmount += rule.shortNotesPrice;
+                    totalAmount += effectiveNotesPrice;
                     notesSubjectsToUnlock.push(sub.id);
                 }
             }
