@@ -450,7 +450,7 @@ export const upsertPricingRule = async (req, res) => {
                       data: payload,
                   });
 
-            // Keep NationalExam.isPremium in sync for existing endpoints
+            // Keep NationalExam.isPremium in sync WITHOUT clobbering more-specific overrides
             if (scopeLevel === "EXAM" && examId) {
                 await tx.nationalExam.update({
                     where: { id: examId },
@@ -459,10 +459,18 @@ export const upsertPricingRule = async (req, res) => {
             } else if (scopeLevel === "SUBJECT" && subjectId) {
                 const syncGrades =
                     parsedGrade === 12 ? [9, 10, 11, 12] : parsedGrade ? [parsedGrade] : null;
+                const examOverrides = await tx.examPricingRule.findMany({
+                    where: { scopeLevel: "EXAM", isActive: true, examId: { not: null } },
+                    select: { examId: true },
+                });
+                const overriddenExamIds = examOverrides.map((r) => r.examId).filter(Boolean);
                 await tx.nationalExam.updateMany({
                     where: {
                         subjectId,
                         ...(parsedGrade ? { gradeLevel: parsedGrade } : {}),
+                        ...(overriddenExamIds.length > 0
+                            ? { id: { notIn: overriddenExamIds } }
+                            : {}),
                     },
                     data: { isPremium: isPaid },
                 });
@@ -484,16 +492,53 @@ export const upsertPricingRule = async (req, res) => {
                 });
             } else if (scopeLevel === "GRADE" && parsedGrade) {
                 const syncGrades = parsedGrade === 12 ? [9, 10, 11, 12] : [parsedGrade];
+                const [examOverrides, subjectOverrides] = await Promise.all([
+                    tx.examPricingRule.findMany({
+                        where: { scopeLevel: "EXAM", isActive: true, examId: { not: null } },
+                        select: { examId: true },
+                    }),
+                    tx.examPricingRule.findMany({
+                        where: {
+                            scopeLevel: "SUBJECT",
+                            isActive: true,
+                            subjectId: { not: null },
+                            OR: [{ gradeLevel: parsedGrade }, { gradeLevel: null }],
+                        },
+                        select: { subjectId: true },
+                    }),
+                ]);
+                const overriddenExamIds = examOverrides.map((r) => r.examId).filter(Boolean);
+                const overriddenSubjectIds = subjectOverrides.map((r) => r.subjectId).filter(Boolean);
                 await tx.nationalExam.updateMany({
-                    where: { gradeLevel: parsedGrade },
+                    where: {
+                        gradeLevel: parsedGrade,
+                        ...(overriddenExamIds.length > 0
+                            ? { id: { notIn: overriddenExamIds } }
+                            : {}),
+                        ...(overriddenSubjectIds.length > 0
+                            ? { subjectId: { notIn: overriddenSubjectIds } }
+                            : {}),
+                    },
                     data: { isPremium: isPaid },
                 });
                 await tx.noteChapter.updateMany({
-                    where: { gradeLevel: { in: syncGrades } },
+                    where: {
+                        gradeLevel: { in: syncGrades },
+                        ...(overriddenSubjectIds.length > 0
+                            ? { subjectId: { notIn: overriddenSubjectIds } }
+                            : {}),
+                    },
                     data: { isPremium: isShortNotesPaid },
                 });
                 await tx.shortNote.updateMany({
-                    where: { chapter: { gradeLevel: { in: syncGrades } } },
+                    where: {
+                        chapter: {
+                            gradeLevel: { in: syncGrades },
+                            ...(overriddenSubjectIds.length > 0
+                                ? { subjectId: { notIn: overriddenSubjectIds } }
+                                : {}),
+                        },
+                    },
                     data: { isPremium: isShortNotesPaid },
                 });
             }
@@ -505,6 +550,20 @@ export const upsertPricingRule = async (req, res) => {
     } catch (err) {
         console.error("Upsert pricing rule error:", err);
         res.status(500).json({ message: "Failed to save pricing rule" });
+    }
+};
+
+export const deletePricingRule = async (req, res) => {
+    try {
+        const { ruleId } = req.params;
+        const rule = await prisma.examPricingRule.findUnique({ where: { id: ruleId } });
+        if (!rule) return res.status(404).json({ message: "Pricing rule not found" });
+
+        await prisma.examPricingRule.delete({ where: { id: ruleId } });
+        res.json({ message: "Override removed; item now inherits its parent rule." });
+    } catch (err) {
+        console.error("Delete pricing rule error:", err);
+        res.status(500).json({ message: "Failed to remove pricing rule" });
     }
 };
 

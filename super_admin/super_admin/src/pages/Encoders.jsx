@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import ConfirmModal from "../components/ConfirmModal";
+import TablePagination from "../components/TablePagination";
 
 const generateTempPassword = () => {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
@@ -27,6 +28,8 @@ export default function Encoders() {
   const [encoders, setEncoders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   // Register Encoder Modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -249,7 +252,9 @@ export default function Encoders() {
                   </td>
                 </tr>
               ) : (
-                encoders.map((enc) => (
+                encoders
+                  .slice((page - 1) * pageSize, page * pageSize)
+                  .map((enc) => (
                   <tr key={enc.id} className="hover:bg-slate-50">
                     <td className="px-4 py-2.5 font-medium text-slate-900">{enc.email}</td>
                     <td className="px-4 py-2.5">
@@ -286,6 +291,14 @@ export default function Encoders() {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          total={encoders.length}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          label="encoders"
+        />
       </div>
 
       {/* Register Data Encoder Modal */}

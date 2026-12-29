@@ -14,6 +14,7 @@ import {
 import { api, API_BASE_URL } from "../api/client";
 import StatusBadge from "../components/StatusBadge";
 import ConfirmModal from "../components/ConfirmModal";
+import TablePagination from "../components/TablePagination";
 
 const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F"];
 const API_ORIGIN = /^https?:\/\//i.test(API_BASE_URL)
@@ -38,6 +39,8 @@ export default function TopicAlignment() {
   const [topicFilter, setTopicFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [error, setError] = useState("");
+  const [queuePage, setQueuePage] = useState(1);
+  const [queuePageSize, setQueuePageSize] = useState(10);
 
   // Workspace state
   const [activeExam, setActiveExam] = useState(null);
@@ -724,7 +727,9 @@ export default function TopicAlignment() {
               ) : filteredExams.length === 0 ? (
                 <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">No exams match the selected filters.</td></tr>
               ) : (
-                filteredExams.map((exam) => {
+                filteredExams
+                  .slice((queuePage - 1) * queuePageSize, queuePage * queuePageSize)
+                  .map((exam) => {
                   const pct = exam.totalQuestions
                     ? Math.round((exam.taggedCount / exam.totalQuestions) * 100)
                     : 0;
@@ -761,6 +766,14 @@ export default function TopicAlignment() {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          total={filteredExams.length}
+          page={queuePage}
+          pageSize={queuePageSize}
+          onPageChange={setQueuePage}
+          onPageSizeChange={setQueuePageSize}
+          label="exams"
+        />
       </div>
     </div>
   );

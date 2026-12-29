@@ -19,6 +19,7 @@ import {
 import { api } from "../api/client";
 import StatusBadge from "../components/StatusBadge";
 import ConfirmModal from "../components/ConfirmModal";
+import TablePagination from "../components/TablePagination";
 
 export default function SchoolsLicensing() {
   const [subTab, setSubTab] = useState("schools");
@@ -76,6 +77,10 @@ export default function SchoolsLicensing() {
   const [copiedCode, setCopiedCode] = useState("");
   // Pagination
   const [pagination, setPagination] = useState({ total: 0, page: 1, limit: 25, totalPages: 1 });
+  const [schoolsPage, setSchoolsPage] = useState(1);
+  const [schoolsPageSize, setSchoolsPageSize] = useState(10);
+  const [batchesPage, setBatchesPage] = useState(1);
+  const [batchesPageSize, setBatchesPageSize] = useState(10);
 
   // Confirm modals
   const [confirmAction, setConfirmAction] = useState(null);
@@ -481,7 +486,9 @@ export default function SchoolsLicensing() {
                     </td>
                   </tr>
                 ) : (
-                  schools.map((s) => (
+                  schools
+                    .slice((schoolsPage - 1) * schoolsPageSize, schoolsPage * schoolsPageSize)
+                    .map((s) => (
                     <tr key={s.id} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5">
                         <div className="font-medium text-slate-900">{s.name}</div>
@@ -520,6 +527,14 @@ export default function SchoolsLicensing() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            total={schools.length}
+            page={schoolsPage}
+            pageSize={schoolsPageSize}
+            onPageChange={setSchoolsPage}
+            onPageSizeChange={setSchoolsPageSize}
+            label="schools"
+          />
         </div>
       )}
 
@@ -546,7 +561,9 @@ export default function SchoolsLicensing() {
                     <td colSpan={8} className="px-4 py-8 text-center text-slate-400">No activation key batches generated yet.</td>
                   </tr>
                 ) : (
-                  batches.map((b) => (
+                  batches
+                    .slice((batchesPage - 1) * batchesPageSize, batchesPage * batchesPageSize)
+                    .map((b) => (
                     <tr key={b.id} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5 font-medium text-slate-900">{b.school.name}</td>
                       <td className="px-4 py-2.5 text-slate-700">
@@ -586,6 +603,14 @@ export default function SchoolsLicensing() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            total={batches.length}
+            page={batchesPage}
+            pageSize={batchesPageSize}
+            onPageChange={setBatchesPage}
+            onPageSizeChange={setBatchesPageSize}
+            label="batches"
+          />
         </div>
       )}
 

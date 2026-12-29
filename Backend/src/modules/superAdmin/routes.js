@@ -5,6 +5,7 @@ import {
     getAnalyticsOverview,
     getPricingRules,
     upsertPricingRule,
+    deletePricingRule,
     getExamPurchases,
     confirmExamPurchase,
     cancelExamPurchase,
@@ -52,6 +53,7 @@ router.delete("/encoders/:id", deleteDataEncoder);
 
 router.get("/pricing", getPricingRules);
 router.post("/pricing", upsertPricingRule);
+router.delete("/pricing/:ruleId", deletePricingRule);
 router.get("/exam-purchases", getExamPurchases);
 router.post("/exam-purchases/:purchaseId/confirm", confirmExamPurchase);
 router.post("/exam-purchases/:purchaseId/cancel", cancelExamPurchase);
